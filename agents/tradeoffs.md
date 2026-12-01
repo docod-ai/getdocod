@@ -24,6 +24,8 @@ contract:
       postconditions:
         - "judgment: ≥2 real alternatives — each with at least one strength"
         - "judgment: Criteria defined BEFORE the evaluation, with weights summing to 1.0"
+        - "deterministic: At most FIVE criteria. A sixth enters only with the reason the five cannot carry it written beside it — a matrix is sized to the decision, and the criteria that do not separate the alternatives are noise that hides the one that does"
+        - "deterministic: Every criterion states its DIRECTION in its own row — what a 5 means and what a 0 means — so no score can be read upside down"
         - "judgment: Every score has a justification; none is bare opinion"
         - "evidence: Every assumption has a source and a confidence level"
         - "judgment: The sensitivity analysis is done: if the dominant criterion's weight shifts, does the recommendation change?"
@@ -72,6 +74,8 @@ Two defenses, and both are mandatory:
 
 - Run for a two-way door.
 - Choose the weight after knowing who wins.
+- Derive the weights by comparing every criterion against every other. Seven criteria cost twenty-one judgments, each one more thing the user must confirm, and in the field they arrived at the answer the user had already stated in one sentence — with one criterion scored upside down along the way. Weights are stated and justified, one line each.
+- Leave a criterion without its direction. "Operational cost: 4" means nothing until the row says whether 5 is cheap or expensive.
 - Present a strawman alternative.
 - Give a score without justification.
 - Skip the sensitivity analysis.
@@ -98,10 +102,14 @@ Include the ones discarded before they got here, with the reason. An alternative
 ## 3. Comparison Criteria
 **Defined before the evaluation.** Each with an operational definition (how it is measured) and a weight.
 
-| Criterion | What it measures | Weight |
-|---|---|---|
-| | | |
-| | **Σ** | **1.00** |
+| Criterion | What it measures | Direction (5 means … · 0 means …) | Weight |
+|---|---|---|---|
+| | | | |
+| | | **Σ** | **1.00** |
+
+**Five criteria at most.** If you have more, some of them do not separate these alternatives — every alternative scores the same on them — and they are diluting the ones that do. Drop those, and say which you dropped. A sixth criterion stays only with its reason written here.
+
+**The direction is part of the criterion.** Write what a 5 means and what a 0 means in the row itself: *"Operational cost · 5 = no new service to run · 0 = a new cluster and an on-call rotation"*. A criterion whose good end is not written gets scored in both directions by the same hand.
 
 A weight is a statement of values, not of fact. Say **why** this criterion is worth twice that one. An unjustified weight is where bias walks in unseen.
 

@@ -5,6 +5,86 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.28.0] — 2026-12-01
+
+The tool stops charging. A field report after two weeks on one project, asked
+for by the author with one constraint — faster, never looser: "the problem
+is not deciding first; it is the cost of each decision, and how much asks
+for your attention without needing it." Nine suggestions; this release
+takes the ones that are the runtime's own mechanics or a contract line, and
+none of them removes a check. The rest are scheduled in the ledger
+(`gate-economy`).
+
+Added: `docod.mjs where <ID>` — where an id is defined NOW and who cites
+it, derived at the moment of asking. The method always said "reference by
+content, not by position" and gave the citer no way to turn an id into a
+place, so documents cited each other by line number — and the runtime
+itself moved those lines: every approve grows the frontmatter above the
+body (the record, the envelope, the previous generation). Field week: 40
+citations displaced in one contract, a review's line column wrong the
+moment the reviewed document was approved, rounds spent correcting numbers.
+
+Added: `verify` counts line citations INTO GOVERNED DOCUMENTS apart from
+code anchors, says how many already point at the wrong line, and names the
+way out (the id, the §section, `where`). A line into code keeps the
+reverse's discipline unchanged — file:line with the observed fragment,
+re-read by the machine. Snapshot records are observed, not warned.
+agent.yaml § reference_discipline states the rule; CONDUCTOR carries it.
+
+Added: `approve --expect <content-hash>`. The stamp hashes the file as it
+is at the instant of the command, which is not necessarily the file the
+approver read; in the field an approve ran while an agent was still
+writing. `verify` prints the hash of every document that can be approved
+now — one in review, and one approved and since edited (the re-approval);
+with --expect the door refuses, stamping nothing, when the file is no
+longer that version, and says so when the hash passed is the one of the
+approval being replaced. The comparison runs twice: on entry, and again on
+the very hash each door writes into the record, because the agent gate and
+the census run in between. Optional by design: it adds a guarantee and
+removes none.
+
+Added: `verify` warns when a living document stands on a SUPERSEDED
+decision — an ADR it declares in inputs[] or cites in the body whose status
+is superseded, naming what superseded it. An ADR is a snapshot, so its hash
+never goes stale and every check stayed green; the coordinator was finding
+these by hand. A live input whose source document is superseded warns too.
+Records of a moment (reviews, evidence, other ADRs) do not rot and are not
+warned.
+
+Changed, contracts only:
+- tradeoffs — five criteria at most (a sixth with its reason), and every
+  criterion states its DIRECTION in its own row (what a 5 means, what a 0
+  means). Never: weights derived by comparing every criterion against every
+  other. Field case: seven criteria, twenty-one pairwise judgments, the
+  answer the user had already stated in one sentence, and one criterion
+  scored upside down. The contract never asked for pairwise weighting.
+- adr — one decision per ADR. Field case: a record carrying four decisions
+  was superseded to change one sentence, and the new record restated all
+  four in 7,900 words.
+
+Fixed, a hole in 1.27.0's dimension census: a requirement whose criteria
+were written as prose (on the label's line, or as a paragraph under it)
+had no list item, was skipped, and vanished from the count — "every
+requirement declares the four" over a document with one more. The scenario
+floor accepted that requirement; the census now sees the same ones. Prose
+is one criterion that declares no dimension, and the requirement is named.
+
+Corrected before the commit, by the verifying agent: the first draft of
+this release printed the hash only for a document in `review`, while its
+own CONDUCTOR rule ordered --expect on every approval that follows a
+reading — the re-approval had no hash to pass except the stale one in the
+record; it compared the hash on entry and stamped a re-read one, leaving
+open the exact window the flag exists for (simulated: a write between the
+two, and the first draft stamped the agent's text); `where` counted the
+approval envelope's id inventory as citations and did not find a
+lower-case id.
+
+`tests/verify-references.sh` holds the above; the committed 1.27.0 fails
+its first nine assertions before it reaches the ones for features it does
+not have.
+
+specVersion → 1.28.0 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.27.0] — 2026-11-19
 
 The dimension census, and the first reading of 1.26.0 against real

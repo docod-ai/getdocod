@@ -1,4 +1,4 @@
-specVersion: "1.27.0"
+specVersion: "1.28.0"
 
 # =============================================================================
 # LAYER 2 — COMMANDS  ·  NEUTRAL
@@ -153,6 +153,15 @@ commands:
              replaces (1.25.0), written by every door that overwrites one, so
              the generation the runtime discards is the generation it records
           3. moves status → approved
+
+        APPROVE WHAT WAS READ (1.28.0): `--expect <content-hash>` names the
+        version the approver read — `verify` prints it for a document in
+        review and for an approved one edited since (the re-approval) — and
+        the door refuses, stamping nothing, when the file is no longer that
+        version (an agent still writing, a late edit). Compared on entry and
+        again on the hash that goes into the record. The stamp hashes the
+        file as it is at the instant of the command; without --expect that
+        instant is trusted to be the instant of the reading.
 
         Validity is MECHANICAL: approved only counts while content_hash matches
         the current content. Edited after approval → `status` shows "invalid

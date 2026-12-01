@@ -12,6 +12,7 @@
  *                                 the human gate: verdict with a hash in the frontmatter
  *   docod.mjs report              generates the HTML dashboard (documents,
  *                                 kanban, flow, workstreams) — static, offline
+ *   docod.mjs where <ID>          where an id is defined NOW, and who cites it
  *   docod.mjs ws list             the workstreams and their states
  *   docod.mjs ws done <key>       closes a front
  *   docod.mjs ws abandon <key> --reason "..."
@@ -775,17 +776,29 @@ function dimensionCensus(body) {
   const lines = body.split("\n");
   const DIMS = [["normal", /^(normal|happy(?: path)?|caminho feliz|nominal)$/i], ["boundary", /^(boundary|edge|borda|limite|fronteira)$/i],
     ["error", /^(error|erro|failure|falha)$/i], ["state", /^(state|estado)$/i]];
-  const c = { rfs: 0, labeled: 0, totals: { normal: 0, boundary: 0, error: 0, state: 0 }, na: 0, missing: [], homemade: new Set(), positional: 0, bareNa: [] };
+  const c = { rfs: 0, labeled: 0, totals: { normal: 0, boundary: 0, error: 0, state: 0 }, na: 0, missing: [], homemade: new Set(), positional: 0, bareNa: [], prose: [] };
   for (const { id, start, end } of idBlocks(lines, RF_PAT)) {
     const block = lines.slice(start, end);
     const li = block.findIndex(l => CRIT_CANON.test(l) || CRIT_TRANSLATED.test(l));
     if (li < 0) continue;
     const items = [];
+    // criteria written as PROSE — on the label's own line or in the lines
+    // under it — instead of a list
+    const prose = [block[li].replace(/^.*?\*\*[^*]+[:：]?\*\*/, "").trim()];
     for (let i = li + 1; i < block.length; i++) {
       if (/^\s*(?:>+\s*)?\*\*[^*]+[:：]\*\*/.test(block[i])) break;      // the next label of the requirement
       const m = /^\s*(?:>+\s*)?[-*]\s+(.*)$/.exec(block[i]);
       if (m) items.push(m[1]);
+      else prose.push(block[i].replace(/^\s*(?:>+\s*)?/, "").trim());
     }
+    // NEVER A SILENT PARTIAL COUNT (1.28.0, the verifying agent's catch on
+    // 1.27.0): a requirement whose criteria are prose had no list item, was
+    // skipped here, and vanished from the census — "30 requirements, every
+    // one declares the four" over a document with 31. The scenario floor
+    // accepts prose criteria, so this count must see the same requirements:
+    // prose is ONE criterion that declares no dimension, read as `normal`
+    // like any unlabeled first criterion, and the other three are missing.
+    if (!items.length && prose.some(Boolean)) { items.push(prose.filter(Boolean).join(" ")); c.prose.push(id); }
     if (!items.length) continue;
     c.rfs++;
     const have = new Set(), na = new Set();
@@ -808,6 +821,92 @@ function dimensionCensus(body) {
     if (miss.length) c.missing.push(`${id} (${miss.join(", ")})`);
   }
   return c;
+}
+
+function cmdWhere(root, id) {
+  // WHERE AN ID LIVES, NOW (1.28.0) — derived at the moment of asking, never
+  // kept. The method always said "reference by CONTENT, not by position"
+  // (agent.yaml § reference_discipline) and gave the citer no way to turn an
+  // id into a place, so documents cited each other by line number anyway —
+  // and the runtime itself moved those lines: every approve grows the
+  // frontmatter (the record, the envelope, the previous generation), which
+  // shifts every line of the body below it. Field week: 40 citations
+  // displaced in one contract, a review's line column wrong the moment the
+  // reviewed document was approved. An id does not move; this prints where it
+  // is today, for whoever needs to open the file.
+  const { inst, arts } = loadModel(root);
+  const files = [], seen = new Set();
+  for (const [k, a] of Object.entries(arts))
+    for (const f of findInstances(a, root, inst, "*")) {
+      if (seen.has(f) || !f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      seen.add(f);
+      const raw = fs.readFileSync(f, "utf-8");
+      // where the BODY starts: the frontmatter repeats ids as bookkeeping (the
+      // approval envelope inventories them) and that is not a citation
+      const fmEnd = raw.startsWith("---") ? fmClose(raw) : -1;
+      files.push([k, f, raw.split("\n"), fmEnd >= 0 ? raw.slice(0, fmEnd).split("\n").length : 0]);
+    }
+  const rxOf = (x) => new RegExp(String.raw`(?<![\w-])` + x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`(?![\w-])`);
+  const appears = (x) => { const rx = rxOf(x); return files.some(([, , lines, bodyAt]) => lines.some((l, i) => i >= bodyAt && rx.test(l))); };
+  // Ids are upper-case by the method's grammar; a lower-case one typed at a
+  // prompt is the same id. The literal is tried first — nothing is assumed
+  // about a project's own spelling — and the upper-case form only when the
+  // literal appears nowhere.
+  if (!appears(id) && id.toUpperCase() !== id && appears(id.toUpperCase())) id = id.toUpperCase();
+  const pat = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const mentionRx = rxOf(id);
+  const find = (opts) => {
+    const out = [];
+    for (const [k, f, lines, bodyAt] of files)
+      for (const d of idBlocks(lines, pat, opts)) if (d.start >= bodyAt) out.push({ k, f, lines, line: d.start, rank: d.rank });
+    return out.sort((a, b) => b.rank - a.rank);
+  };
+  // A heading or bold title first; a table row only when nothing better
+  // defines it anywhere (DIV rows, assertion tables).
+  let defs = find({});
+  if (!defs.some(d => d.rank >= 2)) defs = find({ cell: true });
+  // An ADR is defined by its file: the number in the name is the id.
+  const adr = /^ADR-(\d{3,4})$/.exec(id);
+  if (!defs.length && adr)
+    for (const [k, f, lines] of files)
+      if (k === "adr" && path.basename(f).startsWith(adr[1].padStart(4, "0") + "-"))
+        defs.push({ k, f, lines, line: Math.max(0, lines.findIndex(l => /^#\s+\S/.test(l))), rank: 3 });
+  const top = defs.length ? defs.filter(d => d.rank === defs[0].rank) : [];
+  if (top.length) {
+    console.log(`${id} is defined in:`);
+    for (const d of top) {
+      let sec = "";
+      for (let i = d.line - 1; i >= 0; i--) { const h = /^#{1,6}\s+(.*\S)\s*$/.exec(d.lines[i]); if (h) { sec = h[1]; break; } }
+      const [fm] = readFrontmatter(d.f);
+      console.log(`  ${path.relative(root, d.f)}:${d.line + 1}` + (sec ? `  § ${sec}` : "") + `  [${d.k} · ${fm.status ?? "no status"}]`);
+      console.log(`    ${d.lines[d.line].replace(/^\s*(?:>+\s*)?/, "").trim().slice(0, 110)}`);
+    }
+    // An id is scoped to its DOCUMENT: every workstream's frd has its own
+    // RF-001 (first read of a real project printed a false alarm here). Two
+    // definitions in different documents are a scope to name; two in the SAME
+    // document are a duplicated id.
+    const nFiles = new Set(top.map(d => d.f)).size;
+    if (nFiles < top.length) console.log(`  ⚠ defined more than once in the same document — a duplicated or recycled id; verify that document`);
+    else if (nFiles > 1) console.log(`  (defined in ${nFiles} documents — an id is scoped to its document; cite it with the document it belongs to)`);
+  }
+  const cites = [];
+  for (const [, f, lines, bodyAt] of files) {
+    const own = new Set(top.filter(d => d.f === f).map(d => d.line));
+    const n = lines.filter((l, i) => i >= bodyAt && !own.has(i) && mentionRx.test(l)).length;
+    if (n) cites.push([path.relative(root, f), n]);
+  }
+  if (cites.length) {
+    console.log(`cited in ${cites.length} document(s):`);
+    for (const [f, n] of cites.sort((a, b) => b[1] - a[1]).slice(0, 12)) console.log(`  ${f}  (${n} line${n === 1 ? "" : "s"})`);
+    if (cites.length > 12) console.log(`  … and ${cites.length - 12} more`);
+  }
+  if (!top.length) {
+    console.log(`✗ ${id} is DEFINED in no registered artifact, in a shape the runtime reads (a heading, a bold title, or a table row carrying the id)` +
+      (cites.length ? " — it is only cited. A citation of an id nobody defines points at nothing" : " — and nothing cites it"));
+    return 1;
+  }
+  console.log("  (derived now from the files — cite the id, not this line number: the line moves on every edit and every approval)");
+  return 0;
 }
 
 function repinDownstream(root, inst, arts, srcKey, oldHash, newHash) {
@@ -858,6 +957,36 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
     console.log("  agent, or ask it to close the run. Do not hand-edit `status`: the stamp is the producer's record.");
     return 1;
   }
+  // APPROVE WHAT WAS READ (1.28.0). The stamp hashes the file as it is at
+  // the instant of the command — which is not necessarily the file the
+  // approver read. Field case: an approve ran while an agent was still
+  // writing the document; the record blessed text nobody had seen. With
+  // --expect the approver names the content they read (`verify` prints the
+  // hash; so does the previous approval) and the door refuses anything else.
+  // Compare-and-set, the same reason the approval is a hash and not a click.
+  const expect = opt("--expect");
+  const want = expect == null ? null : String(expect).replace(/^sha256:/i, "").toLowerCase();
+  if (want != null && !/^[0-9a-f]{8,64}$/.test(want))
+    die("✗ --expect takes the content hash that was read (sha256:… — `docod.mjs verify <file>` prints it), at least 8 hex characters");
+  // Checked HERE, before any work, and AGAIN on the very hash each door
+  // writes into the record (the verifying agent's catch: the agent gate and
+  // the census run between this check and the stamp, and the reason this flag
+  // exists is an agent writing at the same time — a re-read hash that was
+  // never compared would bless exactly the text the flag was passed to stop).
+  const notExpected = (full) => {
+    if (want == null) return false;
+    const cur = full.slice("sha256:".length);
+    if (cur.startsWith(want) || want.startsWith(cur)) return false;
+    const prev = String(fm.approval?.content_hash ?? "").replace(/^sha256:/, "");
+    console.log(`✗ NOT the content that was read: --expect sha256:${want.slice(0, 16)} and the file is now sha256:${cur}.`);
+    if (prev && (prev.startsWith(want) || want.startsWith(prev)))
+      console.log("  That is the hash of the approval being REPLACED — the version approved before the edit, not the one on disk. Nothing was stamped.");
+    else
+      console.log("  The document changed after it was read (an agent still writing, a late edit). Nothing was stamped.");
+    console.log(`  Read it again — docod.mjs verify ${path.relative(root, caminho)} prints the current hash — and approve what you read.`);
+    return true;
+  };
+  if (notExpected(sha256Body(caminho))) return 1;
   // agent gate before the human one, when it exists
   const { inst, arts } = loadModel(root);
   let selfKey = null, selfArt = null;
@@ -871,6 +1000,7 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
     const ap = fm.approval;
     if (!ap?.content_hash) die("✗ --correction needs a prior approval — there is nothing to correct against");
     const h0 = sha256Body(caminho);
+    if (notExpected(h0)) return 1;
     if (ap.content_hash === h0) die("✗ content is unchanged since the approval — nothing to correct");
     if (!ap.envelope)
       die("✗ this approval predates the envelope (1.19.0): the machine has no fingerprint to delimit the class.\n  Re-approve once through the full door; corrections become available from then on.");
@@ -948,6 +1078,7 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
     }
   }
   const h = sha256Body(caminho);
+  if (notExpected(h)) return 1;
   fm.status = "approved";
   fm.approval = { by, at: new Date().toISOString().slice(0, 10), content_hash: h,
     ...(selfArt ? { envelope: computeEnvelope(caminho, selfArt) } : {}),
@@ -1399,6 +1530,18 @@ function cmdVerify(root, file) {
     if (statuses.includes(fm.status)) oks.push(`status '${fm.status}' valid`);
     else fails.push(`status '${fm.status}' not in ${statuses.join("|")} (the machine in spec/method.yaml)`);
   }
+  // Printed for every document that can be approved NOW: one in review, and
+  // one approved and since edited (the re-approval — the common case, and the
+  // one the first draft of this line forgot: the conductor is told to pass
+  // --expect and had nowhere to read the hash from, except the stale one in
+  // the approval record, which the door then rightly refused).
+  if (raw.startsWith("---")) {
+    const hNow = sha256Body(p);
+    if (fm.status === "review")
+      oks.push(`content hash ${hNow} — this is the version being read; \`approve --expect ${hNow}\` stamps exactly it and refuses anything written after`);
+    else if (fm.status === "approved" && fm.approval?.content_hash && fm.approval.content_hash !== hNow)
+      oks.push(`content hash ${hNow} — the AMENDED version being read (the approval on record is of ${fm.approval.content_hash}); \`approve --expect ${hNow}\` re-approves exactly it and refuses anything written after`);
+  }
   if (fm.status === "approved") {
     if (!fm.approval?.content_hash) fails.push("approved without approval.content_hash");
     else if (fm.approval.content_hash !== sha256Body(p)) fails.push("approval hash MISMATCH — content changed after the approve");
@@ -1715,6 +1858,8 @@ function cmdVerify(root, file) {
         if (dc.homemade.size || dc.positional)
           warns.push(`dimension census: labels read in a homemade or translated form` + (dc.homemade.size ? ` (${[...dc.homemade].slice(0, 6).join(", ")})` : "") + (dc.positional ? `${dc.homemade.size ? ";" : ""} an unlabeled first criterion read as \`normal\` in ${dc.positional} requirement(s)` : "") +
             `. Counted here; the labels are method vocabulary — \`**normal:**\` · \`**boundary:**\` · \`**error:**\` · \`**state:**\` — and a label outside it is counted by nobody else`);
+        if (dc.prose.length)
+          warns.push(`dimension census: ${dc.prose.length} requirement(s) write their criteria as PROSE, not as a list — ${dc.prose.slice(0, 6).join(", ")}${dc.prose.length > 6 ? ", …" : ""}. Counted as one criterion that declares no dimension; one criterion per line, each opening with its label, is what makes them countable`);
         if (dc.bareNa.length)
           warns.push(`dimension census: ${dc.bareNa.length} dimension(s) declared \`n/a\` with NO reason — ${dc.bareNa.slice(0, 6).join("; ")}. A dimension is waived with its why, or it is missing`);
       }
@@ -1946,6 +2091,25 @@ function cmdVerify(root, file) {
     const cited = new Set([...body0.matchAll(/ADR-(\d{3,4})/g)].map(m => m[1].padStart(4, "0")));
     for (const n of cited) if (n !== own && ![...declared].some(k => k.startsWith(n)))
       warns.push(`body cites ADR-${n} but inputs[] does not declare it — undeclared link, invisible to staleness`);
+    // STANDING ON A SUPERSEDED DECISION (1.28.0). An ADR is a snapshot: its
+    // hash never goes stale, so a document that declares or cites an ADR
+    // since SUPERSEDED kept every check green — the input still "matched".
+    // The field coordinator found these by hand. Living documents only: a
+    // record of a moment (a review, an evidence file, another ADR) observed
+    // the decision that stood then, and does not rot.
+    if (selfArt?.lineage !== "snapshot" && arts["adr"]) {
+      const adrFiles = findInstances(arts["adr"], root, inst, "*").filter(f => f.endsWith(".md") && fs.existsSync(f) && fs.statSync(f).isFile());
+      for (const n of new Set([...declared, ...cited])) {
+        if (n === own) continue;
+        const f = adrFiles.find(x => path.basename(x).startsWith(n + "-"));
+        if (!f) continue;
+        const [afm, abody] = readFrontmatter(f);
+        const byBody = (/\*\*Superseded by:\*\*\s*(ADR-\d{3,4})/.exec(abody) || [])[1];
+        const by = afm.superseded_by ?? byBody ?? null;
+        if (afm.status === "superseded" || by)
+          warns.push(`depends on ADR-${n}, which is SUPERSEDED${by ? ` by ${String(by).replace(/^(\d)/, "ADR-$1")}` : ""} — this document stands on a decision that no longer does. Re-read it against the superseding ADR and re-cite, or say here why the old decision still governs this part`);
+      }
+    }
   }
   // PROSE REFERENCES — the two rot vectors caught in the field, four times,
   // four owners. (a) A hash quoted in the BODY is a claim staleness does not
@@ -2029,6 +2193,20 @@ function cmdVerify(root, file) {
       };
       const W = 2; // window around the cited line: tolerate small edits, catch real drift
       let naked = 0, proven = 0, drifted = 0, rotted = 0, unresolvable = 0;
+      // A LINE NUMBER INTO A GOVERNED DOCUMENT (1.28.0) is a different animal
+      // from a line number into code. The reverse's discipline — file:line
+      // WITH the fragment — is for code, which changes when someone changes
+      // it. A governed document's lines move on every edit AND on every
+      // approval: the runtime itself grows the frontmatter (the record, the
+      // envelope, the previous generation), shifting the whole body. Field
+      // week: 40 citations displaced in one contract; a review's line column
+      // wrong the moment the reviewed document was approved. The method's own
+      // rule was already "cite the section by name"; nothing enforced it and
+      // nothing resolved an id. Counted apart, named with the way out.
+      const governed = new Set();
+      for (const a2 of Object.values(arts))
+        for (const f2 of findInstances(a2, root, inst, "*")) if (f2.endsWith(".md")) governed.add(path.resolve(f2));
+      let docAnchors = 0, docMoved = 0, docExample = null;
       for (const line of body0.split("\n")) {
         const anchors = [...line.matchAll(ANCHOR)].filter(m => !TLD.test(m[2]));
         if (!anchors.length) continue;
@@ -2036,14 +2214,17 @@ function cmdVerify(root, file) {
         const frags = [...line.matchAll(/`([^`]+)`/g)].map(m => m[1])
           .filter(s => ![...s.matchAll(ANCHOR)].some(m => !TLD.test(m[2])));
         for (const a of anchors) {
-          if (!frags.length) { naked++; continue; }        // presence is required, but not enough
           const file = resolveFile(a[1]);
+          const isDoc = Boolean(file) && governed.has(path.resolve(file));
+          if (isDoc) { docAnchors++; docExample ??= `${a[1]}:${a[3]}`; }
+          if (!frags.length) { if (!isDoc) naked++; continue; }   // presence is required, but not enough
           if (!file) { unresolvable++; continue; }          // carries a fragment, cannot verify
           const srcLines = readLines(file), ln = +a[3];
           const win = norm(srcLines.slice(Math.max(0, ln - 1 - W), ln + W).join(" "));
           const whole = norm(srcLines.join(" "));
           let hit = false, near = false;
           for (const fr of frags) { const nf = norm(fr); if (!nf) continue; if (win.includes(nf)) { hit = true; break; } if (whole.includes(nf)) near = true; }
+          if (isDoc) { if (!hit) docMoved++; continue; }     // reported once, below, with the way out — not as code drift
           if (hit) proven++; else if (near) drifted++; else rotted++;
         }
       }
@@ -2055,7 +2236,11 @@ function cmdVerify(root, file) {
         // the dossier's "anchors verified" is a checked number, not a claim.
         if (proven || drifted || rotted || unresolvable)
           oks.push(`snapshot evidence, as of NOW: ${proven} anchor(s) match the cited line, ${drifted} moved elsewhere in the file, ${rotted} no longer in the file, ${unresolvable} unresolvable path(s) — fresh snapshot ⇒ fix the transcription; old snapshot ⇒ drift since the record (expected; a new diagnosis measures it)`);
+        if (docAnchors)
+          oks.push(`snapshot evidence: ${docAnchors} reference(s) cite a governed document by LINE (e.g. ${docExample})` + (docMoved ? `, ${docMoved} no longer at that line` : "") + ` — observed, not warned: this record saw a moment. The next record cites the id or the §section; a governed document's lines move at every approval`);
       } else {
+        if (docAnchors)
+          warns.push(`${docAnchors} reference(s) cite a GOVERNED DOCUMENT by line number (e.g. ${docExample})` + (docMoved ? ` — ${docMoved} already point at the wrong line` : "") + `. A governed document's lines move on every edit AND on every approval (the approval record grows the frontmatter above the body): cite the id or the §section instead. \`docod.mjs where <ID>\` prints where an id lives now, and an id does not move`);
         if (proven) oks.push(`prose evidence: ${proven} file:line anchor(s) verified — the observed fragment is present at the cited line`);
         if (naked)
           warns.push(`body anchors ${naked} reference(s) by NAKED file:line (no observed fragment alongside) — a bare line anchor rots on any edit of the cited file and nothing tells the citer; cite the anchor WITH the observed fragment in backticks on the same line, or reference by section name and declare the source in inputs[]`);
@@ -2175,7 +2360,11 @@ function cmdVerify(root, file) {
     }
     const cand = findInstances(art, root, inst, "*").filter(f => (f.endsWith(".md") || f.endsWith(".yaml")) && fs.statSync(f).isFile());
     const hit = cand.find(f => sha256Body(f) === inp.hash);
-    if (hit) oks.push(`input ${inp.artifact}: hash matches ${path.relative(root, hit)}`);
+    if (hit) {
+      oks.push(`input ${inp.artifact}: hash matches ${path.relative(root, hit)}`);
+      if (hit.endsWith(".md") && readFrontmatter(hit)[0].status === "superseded")
+        warns.push(`input ${inp.artifact}: ${path.relative(root, hit)} is SUPERSEDED — the hash matches a document that no longer stands; re-pin to what replaced it`);
+    }
     else fails.push(`input ${inp.artifact}: NO instance matches the declared hash — stale input or wrong hash`);
   }
   // Attribution mismatch — first-class opposition of two judgments with
@@ -2525,7 +2714,7 @@ function main() {
     }
     case "approve": {
       const by = opt("--by");
-      if (!pos[0] || !by) die('usage: docod.mjs approve <file> --by <who> [--correction --reason "..."]');
+      if (!pos[0] || !by) die('usage: docod.mjs approve <file> --by <who> [--expect <content-hash>] [--correction --reason "..."]');
       return cmdApprove(root, pos[0], by, opt, argv.includes("--correction"));
     }
     case "ws": {
@@ -2534,6 +2723,10 @@ function main() {
       return cmdWs(root, sub, pos[1] ?? null, opt("--reason"), opt("--name"));
     }
     case "observe":  return cmdObserve(root, argv.includes("--record"));
+    case "where": {
+      if (!pos[0]) die("usage: docod.mjs where <ID>   (RF-037, COMP-02, DIV-API-08, ADR-0017 — prints where the id is defined now, and who cites it)");
+      return cmdWhere(root, pos[0]);
+    }
     case "question": {
       const sub = pos[0];
       if (!["add", "answer"].includes(sub))
@@ -2541,7 +2734,7 @@ function main() {
       return cmdQuestion(root, sub, pos, opt);
     }
     default:
-      die("commands: status [--ws X] · continue <ws> · start · report · verify <file> · rebless · approve <file> --by <who> · ws list|done|abandon · question add|answer · observe [--record]");
+      die("commands: status [--ws X] · continue <ws> · start · report · verify <file> · rebless · approve <file> --by <who> · ws list|done|abandon · question add|answer · observe [--record] · where <ID>");
   }
 }
 

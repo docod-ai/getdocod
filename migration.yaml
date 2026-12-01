@@ -4,6 +4,59 @@
 # -----------------------------------------------------------------------------
 migration:
   pending:
+    - id: gate-economy
+      severity: major
+      issue: |
+        Field report, 2026-12-01, written by an agent after two weeks
+        coordinating one project, at the author's request: make the runtime
+        faster, "menos burocrático, porque do jeito que está ele não é bem
+        aceito no mercado que quer tudo rápido, mas também não podemos
+        afrouxar". Its thesis, which the maintainer shares: every decision
+        an agent took alone went wrong and the method caught all three; the
+        cost is not deciding first, it is the price of each decision and
+        how much asks for the human's attention without needing it. Nine
+        suggestions. None removes a check: each moves work from the human
+        to the machine, or batches trips to the gate. Three of them were
+        already in this ledger, deferred "until measured" — this report is
+        the measurement (500+ assertions confirmed in block of which about
+        five mattered; three full ceremonies on one system-design in a
+        week; 30+ items carried as "unverified, the PoC will prove").
+      decision: |
+        Shipped in 1.28.0 (items 2, 8, 9 and the one-decision rule of 6):
+        `reference-by-id`, `approve-expect`, `superseded-dependency`,
+        `decision-sizing`, resolved above. SCHEDULED, in this order, each a
+        release of its own:
+        (A) THE ATTENTION LIST — items 1, 4, 7. The human's eyes go to what
+        only a human can vouch: the inferred, the restriction on someone
+        outside, the claim with no origin. Corrected from the report's
+        form ("the agent classifies, the reviewer checks the class"): the
+        producer's class is not trusted, it is CHECKABLE — an evidence
+        claim is re-read by the machine (already true), a decision claim
+        gets a reference that must resolve, so a recorded decision applied
+        elsewhere needs no second confirmation (item 7). `approve` lists
+        the ids that need the human instead of counting them. Item 4 is
+        ring 2 of `amputation-asymmetry`, now with three field misses (a
+        prohibition of controllers, a reference column's type, a reverse
+        migration imposed on third parties): `Restricts:` / `Keeps
+        possible:` in the design artifacts, and a deterministic floor —
+        a restriction on someone outside whose origin is `inferred` warns;
+        it may be asked, never asserted. BLOCKED on reading real field
+        documents: the project numbers its assertions (SD-A99, AC-02) in a
+        shape the maintainer has not seen.
+        (B) THE PROBE — item 3. An unknown fact is neither a deferred
+        decision nor an external question; today it lives as prose
+        ("unverified — the PoC will prove") inside approved documents. A
+        short record: closed question, timebox, method (source read or
+        minimal run), result with evidence, citable as an origin. An action
+        on an existing agent, not a new agent. With its companion rule: no
+        restriction grounded in a library's behavior without the source
+        read.
+        (C) THE WAVE and THE DELTA — items 5, 6: `cascade-economy` and
+        `change-delta`, pending below, now measured. The three decisions
+        `cascade-economy` names stay the author's (where the queue lives,
+        who fires the wave, honest red in the window); the ADR that amends
+        another is the delta grammar's smallest pilot.
+
     - id: amputation-asymmetry
       severity: major
       issue: |
@@ -664,6 +717,128 @@ migration:
   # RESOLVED — they stay on record. A deleted blocker is a blocker that comes back.
   # ---------------------------------------------------------------------------
   resolved:
+    - id: reference-by-id
+      was: major
+      issue: |
+        Field report, 2026-12-01 (see `gate-economy`, pending): "boa parte
+        das passagens desta semana foi para corrigir números de linha: 40
+        citações deslocadas no contrato, a coluna de linhas de um relatório
+        errada depois da aprovação, as faixas da nota do system design",
+        and, listed apart as a tool gap, "o bloco de aprovação desloca as
+        linhas do corpo". Reading the runtime: reference_discipline
+        (agent.yaml) already said "reference by CONTENT, not by position…
+        cite the section by name" — a rule with no enforcer and no helper;
+        verify's anchor check treated a line into a governed .md exactly
+        like a line into code (naked → warn, with fragment → re-read), so
+        the method's own advice for a rotted doc citation was "update the
+        anchor", i.e. write another number that the next approval moves.
+        And the mover is the runtime: approve writes the record, the
+        envelope (1.19.0) and the previous generation (1.25.0) into the
+        frontmatter, above the body — each release that made the approval
+        record richer made every doc-to-doc line citation rot faster.
+      resolution: |
+        1.28.0. `docod.mjs where <ID>`: definition by the 1.27.0 standing
+        grammar (heading/bold title first, a table row when nothing better
+        defines it, an ADR by its file), the section it sits under, the
+        document's status, and who cites it — derived, printed, never
+        stored. verify: line citations into governed documents counted
+        APART from code anchors, with how many already point at the wrong
+        line and the way out named; no longer reported as NAKED or DRIFTED
+        code anchors (the advice for those is the opposite one). Snapshot
+        records observed, not warned. The rule written where it lives
+        (reference_discipline) and where it is enforced by hand
+        (CONDUCTOR). Planted: a contract citing frd.md:12 with its
+        fragment → counted, not yet displaced; approve the frd → "1 already
+        point at the wrong line" with no edit to either body; `where
+        RF-001` follows the document. Two corrections before the commit:
+        citations are counted in the BODY (the approval envelope
+        inventories ids in the frontmatter, and the first draft reported a
+        document citing its own ids), and a lower-case id resolves to the
+        upper-case one when the literal appears nowhere. And one from the
+        first run on a real project: an id defined in several documents is
+        a scope to name (every workstream's frd has its RF-001), not a
+        duplicate.
+
+    - id: approve-expect
+      was: minor
+      issue: |
+        Field report, 2026-12-01: "a aprovação pode rodar com um agente
+        ainda editando o documento. O coordenador compensou à mão." The
+        approve door hashes the file at the instant of the command; the
+        approver read it earlier. Between the two, a producer still in its
+        write passes (write_order: status stamped LAST — but a document
+        being AMENDED already carries a status) can change the body, and
+        the record blesses text nobody read. The hash made the approval
+        belong to a version; nothing made it the version that was read.
+      resolution: |
+        1.28.0. `approve --expect <content-hash>`: compare-and-set. verify
+        prints the content hash of a document in review; the door refuses,
+        stamping nothing and naming both hashes, when the file is no longer
+        that version. Works on the correction door too. Optional: it adds a
+        guarantee and takes none away; the generated approve command and
+        CONDUCTOR tell the harness to pass it whenever a reading preceded
+        the approval. Planted: read, append a sentence, approve with the
+        read hash → refused, status untouched; approve with the new hash →
+        stamped.
+      misread: |
+        The first draft, on disk and stopped by the verifying agent before
+        the commit, had two holes of the same kind — a rule written without
+        walking every path that must obey it. (1) verify printed the hash
+        only when status was `review`; the CONDUCTOR rule shipped in the
+        same release orders --expect on every approval that follows a
+        reading, and the RE-approval (approved, then edited) had no hash to
+        read but the stale one in the record, which the door refused with
+        a message about "an agent still writing". (2) The comparison ran
+        on entry and the stamp re-hashed the file after the agent gate and
+        the census — the window the flag exists to close, left open inside
+        the flag. Simulated with a write injected between the two hashes:
+        the draft stamped the injected text; the fix refuses. Both closed:
+        the hash is printed for every approvable document, the door names
+        a hash that belongs to the approval being replaced, and each door
+        compares the hash it is about to record.
+
+    - id: superseded-dependency
+      was: minor
+      issue: |
+        Field report, 2026-12-01: "o verify não avisa quando um documento
+        depende de um ADR substituído". An ADR is a snapshot (immutable,
+        observed-at): its hash never goes stale, so a system-design that
+        declares or cites ADR-0017 stays green after ADR-0018 supersedes
+        it. The staleness graph watches content, and supersession is a
+        change of STANDING with no change of content.
+      resolution: |
+        1.28.0. verify, on living documents: every ADR declared in inputs[]
+        or cited in the body is looked up; status superseded or a
+        superseded_by (frontmatter, or the template's body line) warns,
+        naming the superseding ADR. A live input whose resolved source is
+        superseded warns too. Snapshot records are exempt (a review saw the
+        decision that stood then; the superseding ADR cites the one it
+        replaces by construction). Planted both ways.
+
+    - id: decision-sizing
+      was: minor
+      issue: |
+        Field report, 2026-12-01, two contract-sized costs. Tradeoff 0009:
+        twenty-one pairwise comparisons over seven criteria "chegaram ao
+        resultado que você já tinha descrito em uma frase, e um critério
+        foi lido ao contrário". Reading the contract: tradeoffs.md asks for
+        criteria with weights summing to 1.0 and never for pairwise
+        derivation — the agent brought the heavier method on its own, and
+        nothing in the template says which end of a 0–5 score is good.
+        ADR-0018: 7,900 words because ADR-0017 bundled four decisions
+        (endpoint model, anonymous endpoint, who verifies, versioning
+        policy) and superseding is whole-record; the contract never said
+        one decision per record.
+      resolution: |
+        1.28.0, contract lines only. tradeoffs: at most five criteria (a
+        sixth with its reason), DIRECTION in every criterion's row, and
+        Never derive weights pairwise. adr: one decision per ADR, with the
+        cost of bundling stated. No machine check: neither artifact has
+        been read from the field by the maintainer, and a floor is not
+        written for a document shape nobody showed him (1.27.0). The ADR
+        that AMENDS another without restating it is `gate-economy` item 6,
+        scheduled with the delta grammar.
+
     - id: dimension-census
       was: major
       issue: |
@@ -714,6 +889,12 @@ migration:
         review finding. Left open, no miss behind it: the test-plan's
         family is `happy` where the frd's dimension is `normal` — one
         concept, two names (`happy` is read as an alias here).
+        HOLE CLOSED IN 1.28.0 (the verifying agent's): a requirement whose
+        criteria were PROSE had no list item, was skipped, and vanished
+        from the count while the scenario floor accepted it — a silent
+        partial count, the thing this census was built to end. Prose is now
+        one criterion declaring no dimension, the requirement is counted
+        and named.
 
     - id: field-first-reading
       was: major

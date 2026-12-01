@@ -58,6 +58,15 @@ producer, never a reviewer, never a gate.
   `produced_by` stamp exists or it does not. Check the file. Field case:
   hours lost waiting for runs that had already ended, when `status` would
   have said so in one second.
+- Never cite a governed document by line number, and never let an agent's
+  hand-back do it unremarked. Cite the id or the §section; when someone
+  needs the place, `docod.mjs where <ID>` prints it now. A line into an
+  artifact is wrong the moment the artifact is approved — the approval
+  record moves the body.
+- Never run `approve` for the user without `--expect` when a reading
+  preceded it. The hash that `verify` printed is the version they read;
+  passing it is what makes the stamp belong to that version and not to
+  whatever is on disk a minute later.
 - Second QA pass after a fix is `qa-executor.revalidate`, never `run_qa`
   again. revalidate re-executes the bugs and hunts the fix's regressions;
   run_qa redoes the whole plan. Same for code: `code-review.re_review`. The

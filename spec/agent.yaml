@@ -1,4 +1,4 @@
-specVersion: "1.27.0"
+specVersion: "1.28.0"
 
 # =============================================================================
 # LAYER 2 — WHAT AN AGENT IS  ·  NEUTRAL
@@ -542,7 +542,21 @@ reference_discipline: |
   — the procedure a field agent had to discover by hand is now the method's
   own.
 
-  file:line is NOT banned — it is the reverse's evidence discipline, and
+  ONE DOCUMENT CITES ANOTHER BY ID OR BY §SECTION, NEVER BY LINE (1.28.0).
+  A governed document's lines move on every edit AND on every approval —
+  the runtime itself grows the frontmatter above the body (the approval
+  record, its envelope, the previous generation), so a line number into an
+  artifact is wrong the moment that artifact passes its gate. Field week: 40
+  citations displaced in one contract; a review's line column wrong as soon
+  as the document it reviewed was approved; three rounds spent correcting
+  numbers. The ids already exist (RF-037, COMP-02, DIV-API-08, ADR-0017, the
+  section names) and they do not move. `docod.mjs where <ID>` prints where an
+  id lives NOW, derived at the moment of asking, for whoever needs to open
+  the file — it is a way to find the place, never a number to write down.
+  `verify` counts line citations into governed documents apart from code
+  anchors and names the way out.
+
+  file:line INTO CODE is NOT banned — it is the reverse's evidence discipline, and
   "cite file:line or do not claim" is what found the production bug. The rule
   is that evidence carries its own proof: the anchor comes WITH the observed
   fragment in backticks on the same line — position AND content, so

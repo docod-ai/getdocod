@@ -37,6 +37,7 @@ contract:
         - "judgment: The alternatives are real, not straw men"
         - "judgment: The consequences include what the decision COSTS, not just what it solves"
         - "judgment: If it contradicts a previous ADR, the supersede is explicit"
+        - "judgment: ONE decision per ADR. Two decisions that can change independently are two ADRs — an ADR that carries four is superseded whole the day one of the four changes, and the three that did not change are copied into the new record as if they had been decided again"
         - "deterministic: All sections of ## structure present"
 
     supersede_decision:
@@ -98,6 +99,7 @@ Product answers product; engineering decides engineering. You are the second. If
 **Never**
 
 - Record a constraint as a decision.
+- Bundle decisions. "The endpoint model, the anonymous route, who verifies and the versioning policy" is four ADRs. Field case: one sentence changed, and the superseding record had to restate all four — 7,900 words to move one line, and three decisions that looked re-decided.
 - Write an ADR after the code exists to justify it.
 - Present a straw-man alternative.
 - Omit the decision's cost.

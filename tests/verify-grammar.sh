@@ -173,17 +173,23 @@ status: review
 > - *Erro:* 500 becomes a retry
 > **Provenance:** inferred
 
+> **RF-004 — Prose**
+> **Acceptance criteria:** the list comes out as CSV, in the order shown
+> on screen, and an empty list is an empty file.
+> **Provenance:** inferred
+
 > **RNF-001 — Retention**
 > **Description:** 90 days.
 EOF
 out="$(node .docod/docod.mjs verify docs/product/frd.md 2>&1 || true)"
-has   "homemade origin read"      "$out" "3 requirement(s) — 1 evidence · 0 decision · 1 user-supplied · 1 inferred · 0 without origin"
+has   "homemade origin read"      "$out" "4 requirement(s) — 1 evidence · 0 decision · 1 user-supplied · 2 inferred · 0 without origin"
 has   "homemade origin named"     "$out" "under a homemade label (\`Origem:\`)"
 hasnt "prose read as a mark"      "$out" "mark an inference in a homemade way"
 has   "non-functional counted"    "$out" "1 non-functional requirement(s)"
 has   "DIV family, draft home"    "$out" "1 requirement(s) build on a divergence NO HUMAN RATIFIED (1 citation(s)) — RF-001 → DIV-SEC-04 (docs/quality/diagnostic/2026-01-01-legacy.md, draft)"
-has   "dimension totals"          "$out" "normal 3 · boundary 2 · error 2 · state 1 · 1 declared n/a with a reason"
-has   "dimension missing named"   "$out" "2 of 3 requirement(s) do not declare the four dimensions — RF-002 (state); RF-003 (boundary, state)"
+has   "dimension totals"          "$out" "4 requirement(s) with criteria — normal 4 · boundary 2 · error 2 · state 1 · 1 declared n/a with a reason"
+has   "dimension missing named"   "$out" "3 of 4 requirement(s) do not declare the four dimensions — RF-002 (state); RF-003 (boundary, state); RF-004 (boundary, error, state)"
+has   "prose criteria counted"    "$out" "1 requirement(s) write their criteria as PROSE, not as a list — RF-004"
 has   "bare n/a named"            "$out" "declared \`n/a\` with NO reason — RF-002 (state)"
 has   "homemade dimensions named" "$out" "homemade or translated form (Borda, Erro, Estado)"
 
