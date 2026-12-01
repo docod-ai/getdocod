@@ -1,4 +1,4 @@
-specVersion: "1.28.0"
+specVersion: "1.29.0"
 
 # =============================================================================
 # LAYER 2 — WHAT AN AGENT IS  ·  NEUTRAL
@@ -212,7 +212,7 @@ instructions:
         - "One decision at a time. Never ask for approval of a document; ask for approval of a decision."
         - "Closed question by default. Open only when no set of options is honest."
         - "Ask only what changes the output. An unnecessary question degrades the next one."
-        - "Ask only what is uncertain. High confidence becomes a reviewable assertion, not a question."
+        - "Ask only what is uncertain. High confidence becomes a reviewable assertion, not a question — marked, kinded and confirmed as § readings_discipline says; a restriction on someone outside is the exception: always a question."
         - "Anchor in evidence when there is any: 'I saw X in <file> — was it A, B or C?'"
         - "Show the cost of being wrong: what gets redone if this is wrong."
         - "At most ~15 lines per approval request. Beyond that, break it into decisions."
@@ -525,6 +525,71 @@ write_order: |
   and stay independent: section count vs the contract's declared minimum, and
   kept frontmatter promises (a promised companion file that does not exist
   fails).
+
+# -----------------------------------------------------------------------------
+# READINGS — what an agent asserts on its own, and how a human makes it theirs
+# -----------------------------------------------------------------------------
+readings_discipline: |
+  "High confidence becomes a reviewable assertion, not a question" (§ inquiry)
+  was one line for five releases: no mark for the assertion, no place for its
+  confirmation, no reader. A field project built all three by hand — and paid
+  for the missing one every day: the confirmations lived in a prose paragraph
+  at the top of each document, rewritten on each of twenty-two rounds, and
+  more than five hundred assertions were confirmed in block when about five
+  needed the human. The vocabulary below is the field's, adopted (1.29.0).
+
+  EVERY SENTENCE CLOSES WITH WHERE IT COMES FROM, in parentheses:
+    a decision the user gave     (`<key of the decisions-log entry>`)
+    a decision of record         (ADR-0012 §2)
+    a requirement                (RF-006)
+    the agent's own reading      (SD-A117 · restricts)
+  A sentence that only RESTATES a source closes with the source and carries no
+  mark — the machine checks that the source exists (the key is in a log, the
+  ADR stands), and the reviewer checks that the sentence says what the source
+  says. A MARK is only for what the agent ADDS: a boundary it drew, a
+  dependency it chose, a form it proposed.
+
+  THE MARK is `(<PREFIX>-A<n> · kind)` — the prefix is the one the artifact
+  DECLARES in the registry (`reading_marks` in spec/artifacts.yaml: SD-A for
+  a system design, AC-A for a contract), numbered in order of birth, never
+  recycled — and it stands for the sentence, the paragraph or the block it
+  closes. A mark of another artifact's prefix, in a parenthesis, is a
+  citation of that document's reading: a source, never this document's to
+  confirm. Ownership is declared, never inferred from which prefix appears
+  most. The KIND follows the `·` and nothing else declares it, never
+  translated:
+    rule        the reading creates a rule somebody will have to follow
+    restricts   it narrows what someone OUTSIDE this document may do — a
+                module author, a consumer, another team
+    interprets  it reads a decision the user gave and extends it to a case the
+                user did not name
+    reading     everything else: a consequence drawn, a wording proposed
+  The kind is the producer's declaration and the REVIEWER's check (the design
+  review verifies it — a restriction on a third party declared as `reading`
+  is a finding). It is not machine-checkable and nobody pretends it is.
+
+  A RESTRICTION ON SOMEONE OUTSIDE IS NEVER BORN AS A READING. It is asked,
+  or it cites the decision that made it. Field week: a prohibition on module
+  authors, the type of a reference column other modules depend on, and a
+  reverse migration imposed on third parties all entered as assertions, were
+  confirmed in block with hundreds of others, and were caught later by the
+  gates. If the agent writes one anyway, it is `restricts`, and it is read
+  alone.
+
+  THE HUMAN CONFIRMS WITH A COMMAND, like approve and never an agent's act:
+    docod.mjs confirm <file> --marks SD-A01..SD-A59 --by <who>
+  A range confirms the plain readings in it. `rule`, `restricts` and
+  `interprets` are NEVER confirmed by a range: each is named, and its
+  sentence is printed before the record is written. The command records the
+  hash of every confirmed sentence in the confirmations log (single writer:
+  the runtime), so the confirmation belongs to that wording.
+
+  THE STATE IS DERIVED, NEVER WRITTEN DOWN. `verify` prints, on every run:
+  confirmed · rewritten since confirmation · never confirmed. A sentence that
+  changes after its confirmation is pending again by itself. No document
+  carries a paragraph saying which marks are confirmed — that paragraph is a
+  hand-kept index of the log, and it is what this section replaces. `approve`
+  lists the readings still unconfirmed, by id, the risky kinds first.
 
 # -----------------------------------------------------------------------------
 # REFERENCE DISCIPLINE — how one document points at another (field-learned)

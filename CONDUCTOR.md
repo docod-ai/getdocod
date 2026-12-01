@@ -58,6 +58,13 @@ producer, never a reviewer, never a gate.
   `produced_by` stamp exists or it does not. Check the file. Field case:
   hours lost waiting for runs that had already ended, when `status` would
   have said so in one second.
+- Never write, and never let an agent write, a paragraph that says which
+  readings are confirmed ("SD-A01 to SD-A90 are confirmed…"). That is a
+  hand-kept index of the confirmations log; `verify` derives it. And never
+  run `docod.mjs confirm` on your own reading of the user's mood: confirming
+  is their act, like approving. Bring them the readings `verify` lists —
+  the ones marked `rule`, `restricts` or `interprets` ONE AT A TIME, with
+  the sentence in front of them; the plain ones as a count and a range.
 - Never cite a governed document by line number, and never let an agent's
   hand-back do it unremarked. Cite the id or the §section; when someone
   needs the place, `docod.mjs where <ID>` prints it now. A line into an

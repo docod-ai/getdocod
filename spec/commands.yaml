@@ -1,4 +1,4 @@
-specVersion: "1.28.0"
+specVersion: "1.29.0"
 
 # =============================================================================
 # LAYER 2 — COMMANDS  ·  NEUTRAL
@@ -162,6 +162,14 @@ commands:
         again on the hash that goes into the record. The stamp hashes the
         file as it is at the instant of the command; without --expect that
         instant is trusted to be the instant of the reading.
+
+        THE READINGS STILL UNCONFIRMED (1.29.0) are listed before the stamp,
+        by id, the risky kinds first: the agent's own assertions in this
+        document that the human never confirmed, or confirmed in a wording
+        since rewritten. Printed, never blocking. They are confirmed with
+        the runtime's `confirm <file> --marks <ids> --by <who>` — a human
+        act, recorded with the hash of each sentence (agent.yaml §
+        readings_discipline).
 
         Validity is MECHANICAL: approved only counts while content_hash matches
         the current content. Edited after approval → `status` shows "invalid

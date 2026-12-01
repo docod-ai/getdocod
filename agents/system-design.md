@@ -31,6 +31,9 @@ contract:
         - "judgment: No boundary has data shared between two owners"
         - "judgment: There is no dependency cycle"
         - "deterministic: API contract, data model, threat model and alerting are NOT here — only who exposes them and to whom"
+        - "deterministic: Every sentence that is YOUR OWN reading — a boundary you drew, a dependency you chose, a form you proposed — closes with a mark `(SD-An · kind)`, kind being rule | restricts | interprets | reading; a sentence that restates a source closes with that source and carries no mark (agent.yaml § readings_discipline)"
+        - "judgment: No restriction on someone OUTSIDE this document — a module author, a consumer, another team — is born as a reading: it is asked of the user, or it cites the decision that made it"
+        - "deterministic: The document carries NO list of which marks are confirmed. The human confirms with `docod.mjs confirm`, and `verify` derives the state"
         - "deterministic: All sections of ## structure present"
 
     update_design:

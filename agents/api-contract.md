@@ -35,6 +35,9 @@ contract:
         - "deterministic: A real request and response example exists — not just a schema"
         - "judgment: No new boundary was invented: the interface exposes the system-design's boundary"
         - "deterministic: Data model, threat model, SLO and topology are NOT here"
+        - "deterministic: Every sentence that is YOUR OWN reading — a boundary you drew, a dependency you chose, a form you proposed — closes with a mark `(AC-An · kind)`, kind being rule | restricts | interprets | reading; a sentence that restates a source closes with that source and carries no mark (agent.yaml § readings_discipline)"
+        - "judgment: No restriction on someone OUTSIDE this document — a module author, a consumer, another team — is born as a reading: it is asked of the user, or it cites the decision that made it"
+        - "deterministic: The document carries NO list of which marks are confirmed. The human confirms with `docod.mjs confirm`, and `verify` derives the state"
         - "deterministic: All sections of ## structure present"
       note: |
         `system-design` is waivable (a small project may not have a formal design);

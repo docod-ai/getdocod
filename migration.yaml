@@ -24,7 +24,8 @@ migration:
       decision: |
         Shipped in 1.28.0 (items 2, 8, 9 and the one-decision rule of 6):
         `reference-by-id`, `approve-expect`, `superseded-dependency`,
-        `decision-sizing`, resolved above. SCHEDULED, in this order, each a
+        `decision-sizing`, resolved above. Item (A) below shipped in 1.29.0
+        as `readings-confirmed`. SCHEDULED, in this order, each a
         release of its own:
         (A) THE ATTENTION LIST — items 1, 4, 7. The human's eyes go to what
         only a human can vouch: the inferred, the restriction on someone
@@ -717,6 +718,73 @@ migration:
   # RESOLVED — they stay on record. A deleted blocker is a blocker that comes back.
   # ---------------------------------------------------------------------------
   resolved:
+    - id: readings-confirmed
+      was: major
+      issue: |
+        Item A of `gate-economy` (pending), and the report's first by gain:
+        "você confirmou mais de 500 asserções nesta fase, quase todas em
+        bloco. As que importavam eram umas cinco." Built only after the
+        author sent the two real documents (a system design, 1,001 lines;
+        an API contract, 1,941), read in full shape before any grammar.
+        What they showed: (1) the project had built sentence-level
+        provenance by hand — every sentence closing with its source in
+        parentheses (a decisions-log key in backticks, an ADR section, an
+        RF) — and numbered marks for the agent's own readings, `(SD-A117)`
+        and `(AC-34)`: 101 and 91 distinct, with conventions the method
+        never named ("substitui SD-A06 nesta linha", a mark alone under a
+        table, a mark opening a list, two marks on one sentence); (2) the
+        register of confirmations was a prose paragraph, "Como ler", at the
+        top of each document, narrating twenty-two rounds — a hand-kept
+        index of the decisions log, the project's recurring failure in the
+        user's own documents; (3) the frontmatter above a 508-line body was
+        493 lines long. The method's whole text on the subject was one
+        inquiry rule: "High confidence becomes a reviewable assertion, not
+        a question." Declared without a mark, a confirmation or a reader —
+        the sixth time, and the most expensive.
+      resolution: |
+        1.29.0. The field's vocabulary adopted, not replaced: the mark
+        `(<PREFIX>-A<n> · kind)` for the agent's own reading; a restated
+        source cites the source and carries no mark. KINDS (rule ·
+        restricts · interprets · reading) declared by the producer and
+        checked by the design review — conceded to the report against the
+        maintainer's first position: the provenance CLASS is machine-
+        checkable and is checked; which reading deserves the human alone
+        is judgment, and a reviewer's. `docod.mjs confirm`: the human's
+        act, a range for plain readings, the three risky kinds held unless
+        named and printed; sentence hashes recorded in a confirmations log
+        with one writer (the runtime — the agents' own logs are theirs to
+        append, and a file with two writers is the 2026-08-14 queue).
+        State DERIVED by verify (confirmed · rewritten since · never), the
+        attention list at approve, `where <mark>`. The cited-key check.
+        Item 4 of the report (no restriction on third parties by
+        assertion) as the rule in readings_discipline, the `restricts`
+        kind and the review's fixed check — ring 2 of
+        `amputation-asymmetry` in the form its three misses armed it.
+        Verified on the two real documents: 101 and 91 marks read, the
+        legacy range confirmed in one command, a rewritten sentence back
+        to pending, the approval hash untouched by a confirmation (the log
+        is not the document).
+        CORRECTED BEFORE THE COMMIT, the verifying agent's: ownership of a
+        mark was decided by majority (the prefix seen most in the body) — a
+        heuristic fitted to the two documents read, broken in five lines by
+        a contract that cites more of the design's marks than it has of its
+        own, and broken in the worst shape: a plausible count, the
+        document's own reading gone, and a `confirm` that would write
+        another document's marks into the log as this one's. Replaced by a
+        DECLARATION in the registry (`reading_marks`), with exclusion of
+        other artifacts' declared prefixes and an explicit refusal — never
+        a guess — when an undeclared artifact carries several. Same lesson
+        as the definition grammar of 1.26.0, in a new place: reading two
+        real documents shows what exists, not what can exist; the rule
+        that decides whose something is must not be a statistic. Also: the
+        kind is read only after the `·`.
+        NOT built, said: migration of the legacy
+        prose register (the human re-confirms with one range per document
+        — he did confirm them, and the command records the wording that
+        stands); confirmations of readings cited from ANOTHER document are
+        not followed across; the frontmatter's size is `section-
+        granularity`'s and the envelope's question, untouched here.
+
     - id: reference-by-id
       was: major
       issue: |
@@ -758,6 +826,18 @@ migration:
         first run on a real project: an id defined in several documents is
         a scope to name (every workstream's frd has its RF-001), not a
         duplicate.
+      misread: |
+        Found on 2026-12-01, a release late, on the first real document of
+        the project the feature was written for: its line citations are
+        `system design L834`, `ADR-0012 L140`, `FRD L412` — 164 in one
+        contract — and NONE is in the `file.md:834` form 1.28.0 counted.
+        The report had said "40 citações deslocadas" and the maintainer
+        wrote the pattern he imagined. Third release in a row with the same
+        root (1.26.0 the provenance label, 1.27.0 the dimension labels,
+        1.28.0 this): a check that reads documents written before reading
+        one. Closed in 1.29.0 — `Lnnn` in a governed document's prose is
+        counted with the rest, and named as a form the machine cannot even
+        re-read.
 
     - id: approve-expect
       was: minor

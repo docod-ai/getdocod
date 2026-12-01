@@ -13,6 +13,9 @@
  *   docod.mjs report              generates the HTML dashboard (documents,
  *                                 kanban, flow, workstreams) — static, offline
  *   docod.mjs where <ID>          where an id is defined NOW, and who cites it
+ *   docod.mjs confirm <file> --marks <ids> --by <who>
+ *                                 the human confirms an agent's readings — the
+ *                                 sentence hashes are recorded, the state derived
  *   docod.mjs ws list             the workstreams and their states
  *   docod.mjs ws done <key>       closes a front
  *   docod.mjs ws abandon <key> --reason "..."
@@ -889,6 +892,23 @@ function cmdWhere(root, id) {
     if (nFiles < top.length) console.log(`  ⚠ defined more than once in the same document — a duplicated or recycled id; verify that document`);
     else if (nFiles > 1) console.log(`  (defined in ${nFiles} documents — an id is scoped to its document; cite it with the document it belongs to)`);
   }
+  // A reading's mark is not defined in a heading: it lives where the sentence
+  // it closes lives. Print that, with its state.
+  if (!top.length && /^[A-Z]{2,6}-A?\d{1,4}$/.test(id)) {
+    let found = 0;
+    for (const [k, f] of files) {
+      const body = readFrontmatter(f)[1];
+      const rs = readingsState(root, inst, f, body, k, arts);
+      const mk = rs.marks.get(id);
+      if (!mk) continue;
+      const off = fs.readFileSync(f, "utf-8").split("\n").length - body.split("\n").length;
+      const state = rs.confirmed.includes(id) ? "confirmed" : rs.rewritten.includes(id) ? "REWRITTEN since its confirmation" : "never confirmed";
+      console.log(`${id} is an agent's reading${mk.kind ? ` [${mk.kind}]` : ""}, ${state}, in ${path.relative(root, f)}:`);
+      mk.texts.forEach((t, n) => console.log(`  :${mk.lines[n] + off + 1}  “${t.slice(0, 200)}${t.length > 200 ? "…" : ""}”`));
+      found++;
+    }
+    if (found) { console.log("  (derived now — the line moves; the mark does not)"); return 0; }
+  }
   const cites = [];
   for (const [, f, lines, bodyAt] of files) {
     const own = new Set(top.filter(d => d.f === f).map(d => d.line));
@@ -1077,6 +1097,17 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
         console.log("  An inferred requirement becomes YOUR decision at this stamp. Read those first; a number an agent chose is a target after you approve it.");
     }
   }
+  // THE ATTENTION LIST (1.29.0). What this stamp is being asked to cover that
+  // only a human can vouch for: the agent's readings nobody confirmed, and the
+  // ones rewritten after their confirmation. Named by id, the risky kinds
+  // first. Printed, never blocking — the same rule as the provenance census.
+  if (selfKey) {
+    const rs = readingsState(root, inst, caminho, readFrontmatter(caminho)[1], selfKey, arts);
+    if (!rs.broken && rs.attention.length) {
+      console.log(`ℹ this document carries ${rs.attention.length} agent reading(s) you have not confirmed as written (${rs.rewritten.length} rewritten since you did, ${rs.pending.length} never): ${rs.attention.slice(0, 12).map(rs.tag).join(", ")}${rs.attention.length > 12 ? ", …" : ""}.`);
+      console.log(`  The stamp makes them yours. To confirm them one by one first: docod.mjs confirm ${path.relative(root, caminho)} --marks <ids> --by ${by}`);
+    }
+  }
   const h = sha256Body(caminho);
   if (notExpected(h)) return 1;
   fm.status = "approved";
@@ -1148,6 +1179,281 @@ function cmdWs(root, sub, key = null, reason = null, name = null) {
 // (O_EXCL lock + candidate→parse→assert→write), and `verify` gained the
 // per-family sequence check that makes any loss computable. Prevention is
 // best-effort — an agent can still hand-edit — detection is mechanical.
+
+/* ── THE AGENT'S READINGS (1.29.0) ─────────────────────────────────────────
+ * agent.yaml § inquiry had one line for this since v1 — "High confidence
+ * becomes a reviewable assertion, not a question" — and no vocabulary for the
+ * assertion, no place for its confirmation, no reader. A field project built
+ * all three by hand over two weeks: every sentence closed with its source in
+ * parentheses (a decisions-log key, an ADR section, an RF), the sentences that
+ * were the AGENT'S OWN READING closed with a numbered mark instead — `(SD-A117)`
+ * in the system design, `(AC-34)` in the contract — and the confirmations kept
+ * in a prose paragraph at the top of each document, rewritten on every one of
+ * twenty-two rounds ("SD-A01 to SD-A124 are confirmed… the rewritten sentence
+ * of SD-A106 goes back to the user…"). 211 marks in two documents; a
+ * hand-maintained index of what a decisions log already knew.
+ * The vocabulary is the field's, adopted. What changes is who keeps count:
+ * the human CONFIRMS with a command that records the hash of each sentence,
+ * and the state — confirmed, rewritten since, never confirmed — is derived on
+ * every run. A sentence that changes after its confirmation goes back to
+ * pending by itself; nobody writes that down.
+ * ------------------------------------------------------------------------ */
+const MARK_KINDS = ["rule", "restricts", "interprets", "reading"];
+const RISKY_KINDS = new Set(["rule", "restricts", "interprets"]);
+
+function markPrefixes(selfKey, arts) {
+  // WHOSE MARK IS IT — declared, never guessed. The registry names the mark
+  // prefix of each artifact (`reading_marks`, the first one canonical, the
+  // rest read for documents written before the grammar). The first draft
+  // decided ownership by MAJORITY — the prefix seen most often in the body —
+  // and the verifying agent broke it with five lines: a contract with one
+  // reading of its own that cites four of the system design's lost its own
+  // mark, listed the four citations as the contract's pending readings, and
+  // `confirm` would have recorded them as confirmed there. Wrong, and shaped
+  // exactly like a right answer.
+  const own = [].concat(arts?.[selfKey]?.reading_marks ?? []).map(String);
+  const foreign = new Set();
+  for (const [k, a] of Object.entries(arts ?? {})) if (k !== selfKey) for (const x of [].concat(a?.reading_marks ?? [])) foreign.add(String(x));
+  return { own, foreign };
+}
+
+function markRx(selfKey, arts) {
+  // `<PREFIX>-A<n>` is the grammar: the A is what tells a reading's mark from
+  // every other id in a parenthesis (RF-006, COMP-03, DR-001 are SOURCES).
+  // Plus the prefixes this artifact declares in the registry — the field's
+  // contract wrote a bare `AC-nn`, read there and only there: in an frd
+  // `AC-01` would be anybody's acceptance criterion.
+  const esc = (x) => x.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+  const alts = [String.raw`[A-Z]{2,6}-A\d{1,4}`, ...markPrefixes(selfKey, arts).own.map(x => esc(x) + String.raw`\d{1,4}`)];
+  return new RegExp(String.raw`\(((?:` + alts.join("|") + String.raw`))\b([^()]*)\)`, "g");
+}
+
+function readingMarks(body, selfKey, arts) {
+  // Every mark in the body, with the text it CLOSES — "the mark stands for
+  // the sentence, the paragraph or the block it closes" (the field's own
+  // words). In a line, that is the sentence before it, back to the previous
+  // mark or the previous sentence boundary; alone on a line, it is the block
+  // above (a table, a paragraph, a fenced example).
+  const lines = body.split("\n");
+  const rx = markRx(selfKey, arts);
+  const marks = new Map(); // id -> { kind, texts: [], lines: [] }
+  let fence = false;
+  lines.forEach((line, i) => {
+    if (/^\s*(?:>+\s*)?```/.test(line)) { fence = !fence; return; }
+    if (fence) return;
+    for (const m of line.matchAll(rx)) {
+      const id = m[1];
+      // the kind is what follows the `·`, and only that: `(SD-A10, the reading
+      // of ADR-3)` declares no kind — a word in a remark is not a declaration
+      const kind = (new RegExp(String.raw`^\s*·\s*(` + MARK_KINDS.join("|") + String.raw`)\b`).exec(m[2]) || [])[1] ?? null;
+      const before = line.slice(0, m.index);
+      let text;
+      if (!before.replace(/^\s*(?:>+\s*)?/, "").trim()) {
+        // alone on its line: the block above it
+        let j = i - 1;
+        while (j >= 0 && !lines[j].replace(/^\s*(?:>+\s*)?/, "").trim()) j--;
+        const blk = [];
+        if (j >= 0 && /^\s*(?:>+\s*)?```/.test(lines[j])) {
+          blk.unshift(lines[j--]);
+          while (j >= 0 && !/^\s*(?:>+\s*)?```/.test(lines[j])) blk.unshift(lines[j--]);
+          if (j >= 0) blk.unshift(lines[j]);
+        } else
+          while (j >= 0 && lines[j].replace(/^\s*(?:>+\s*)?/, "").trim() && !/^\s*(?:>+\s*)?#{1,6}\s/.test(lines[j])) blk.unshift(lines[j--]);
+        text = blk.join("\n");
+      } else {
+        // the sentence it closes: peel what trails the sentence (its final
+        // punctuation, its own source parentheses), then walk back to the
+        // nearest boundary — the previous MARK, a sentence end, a table cell,
+        // a label. A source in mid-sentence is not a boundary, and neither
+        // is a semicolon: cutting there would leave the head of the sentence
+        // outside the hash, and a confirmation that survives a rewrite of the
+        // text it confirmed is the reassuring lie. Hashing a clause too many
+        // costs one re-confirmation; hashing one too few costs the point.
+        let end = before.length;
+        for (;;) {
+          const t = before.slice(0, end).replace(/[\s.;,:!?]+$/, "");
+          // (a mark right before this one closes the SAME sentence — two
+          // readings on one sentence — so it is peeled like a source)
+          if (t.endsWith(")")) { const o = t.lastIndexOf("("); if (o < 0) { end = t.length; break; } end = o; continue; }
+          end = t.length; break;
+        }
+        const head = before.slice(0, end);
+        let start = 0;
+        for (const b of head.matchAll(new RegExp(markRx(selfKey, arts).source + String.raw`\s*|[.!?]\s+|\|\s*|:\*\*\s*|^\s*(?:>+\s*)?(?:[-*]\s+)?`, "g")))
+          start = Math.max(start, b.index + b[0].length);
+        text = before.slice(start);
+        // `Criteria (AC-32):` — a mark that ends its line with a colon opens
+        // the block below it, and stands for that block too
+        if (/^\s*:\s*$/.test(line.slice(m.index + m[0].length))) {
+          let j = i + 1;
+          while (j < lines.length && !lines[j].replace(/^\s*(?:>+\s*)?/, "").trim()) j++;
+          while (j < lines.length && lines[j].replace(/^\s*(?:>+\s*)?/, "").trim() && !/^\s*(?:>+\s*)?#{1,6}\s/.test(lines[j])) text += "\n" + lines[j++];
+        }
+      }
+      const cur = marks.get(id) ?? { kind: null, texts: [], lines: [] };
+      cur.kind ??= kind;
+      cur.texts.push(text.replace(/\s+/g, " ").trim());
+      cur.lines.push(i);
+      marks.set(id, cur);
+    }
+  });
+  // A document's OWN readings carry the prefix its artifact declares in the
+  // registry. Any other mark in a parenthesis is a CITATION of another
+  // document's reading — a source, confirmed (or not) over there, never this
+  // document's to confirm. For an artifact that declares no prefix: a prefix
+  // another artifact declares is a citation; if exactly one prefix remains it
+  // is this document's; if several remain the machine does NOT choose — it
+  // says so, counts none, and `confirm` refuses, because a wrong guess here
+  // writes a confirmation into the log under the wrong document.
+  const prefixOf = (id) => id.replace(/\d+$/, "");
+  const { own, foreign } = markPrefixes(selfKey, arts);
+  let ambiguous = null;
+  if (own.length) { for (const id of [...marks.keys()]) if (!own.includes(prefixOf(id))) marks.delete(id); }
+  else {
+    for (const id of [...marks.keys()]) if (foreign.has(prefixOf(id))) marks.delete(id);
+    const tally = new Map();
+    for (const [id, m] of marks) tally.set(prefixOf(id), (tally.get(prefixOf(id)) ?? 0) + m.texts.length);
+    if (tally.size > 1) { ambiguous = [...tally.entries()].sort((a, b) => b[1] - a[1]); marks.clear(); }
+  }
+  for (const m of marks.values()) m.hash = sha16([...m.texts].sort().join("\n"));
+  marks.ambiguous = ambiguous;
+  return marks;
+}
+
+function confirmationsFile(root, inst, docPath) {
+  // ONE writer, one file: the runtime. The agents' own decision logs are
+  // written by the agents; a file two parties append to races (the queue
+  // lost eight entries that way, 2026-08-14).
+  const rel = path.relative(root, docPath).split(path.sep).join("/");
+  const m = new RegExp("^" + docsRoot(inst).replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&") + "workstreams/([^/]+)/").exec(rel);
+  return m ? path.join(root, docsRoot(inst), "workstreams", m[1], "decisions", "confirmations.yaml")
+           : path.join(root, docsRoot(inst), "decisions", "log", "confirmations.yaml");
+}
+
+function loadConfirmations(root, inst, docPath) {
+  // mark id -> { hash, by, at, key } — the LATEST confirmation of each mark
+  // of this document. Derived from the log on every call, never cached.
+  const f = confirmationsFile(root, inst, docPath);
+  const out = new Map();
+  if (!fs.existsSync(f)) return { out, file: f, broken: null };
+  let items;
+  try { items = yload(fs.readFileSync(f, "utf-8")); } catch (e) { return { out, file: f, broken: String(e.message).split("\n")[0] }; }
+  if (!Array.isArray(items)) return { out, file: f, broken: items == null ? null : "not a list of entries" };
+  const rel = path.relative(root, docPath).split(path.sep).join("/");
+  for (const it of items) {
+    if (it?.confirms?.file !== rel || typeof it.confirms.marks !== "object" || !it.confirms.marks) continue;
+    for (const [id, h] of Object.entries(it.confirms.marks))
+      out.set(id, { hash: String(h), by: it.answered_by ?? "?", at: it.asked_at ?? "?", key: it.key ?? "?" });
+  }
+  return { out, file: f, broken: null };
+}
+
+function readingsState(root, inst, docPath, body, selfKey, arts) {
+  const marks = readingMarks(body, selfKey, arts);
+  const { out: conf, file, broken } = loadConfirmations(root, inst, docPath);
+  const st = { marks, file, broken, ambiguous: marks.ambiguous, confirmed: [], rewritten: [], pending: [], kinds: {} };
+  for (const [id, m] of marks) {
+    st.kinds[m.kind ?? "unclassified"] = (st.kinds[m.kind ?? "unclassified"] ?? 0) + 1;
+    const c = conf.get(id);
+    if (!c) st.pending.push(id);
+    else if (c.hash === m.hash) st.confirmed.push(id);
+    else st.rewritten.push(id);
+  }
+  const num = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  st.confirmed.sort(num); st.rewritten.sort(num); st.pending.sort(num);
+  // the human's eyes first where they are owed most
+  const byRisk = (a, b) => (RISKY_KINDS.has(marks.get(b).kind) - RISKY_KINDS.has(marks.get(a).kind)) || a.localeCompare(b, undefined, { numeric: true });
+  st.attention = [...st.rewritten, ...st.pending].sort(byRisk);
+  st.tag = (id) => { const k = marks.get(id).kind; return RISKY_KINDS.has(k) ? `${id} [${k}]` : id; };
+  return st;
+}
+
+function cmdConfirm(root, arquivo, opt) {
+  // THE HUMAN CONFIRMS AN AGENT'S READING — a recorded act, like approve, and
+  // like approve never an agent's. It records the hash of each sentence as it
+  // stands, so the confirmation belongs to that wording: rewrite the sentence
+  // and it is pending again, with nobody keeping track.
+  // A range (`SD-A01..SD-A59`) confirms the plain readings in it. A reading
+  // that creates a RULE, RESTRICTS someone outside, or INTERPRETS a decision
+  // is never confirmed by a range: it is named, one id at a time, and its
+  // sentence is printed first. That is the whole economy: of five hundred
+  // assertions confirmed in block in the field, about five needed the human.
+  const { inst, arts } = loadModel(root);
+  const p = path.isAbsolute(arquivo) ? arquivo : path.join(root, arquivo);
+  if (!fs.existsSync(p)) die(`✗ does not exist: ${arquivo}`);
+  const by = opt("--by"), spec = opt("--marks");
+  if (!by || !spec) die('usage: docod.mjs confirm <file> --marks <ID>[,<ID>|<ID>..<ID>]... --by <who> [--note "..."]');
+  let selfKey = null, selfArt = null;
+  for (const [k, a] of Object.entries(arts))
+    if (findInstances(a, root, inst, "*").includes(p)) { selfKey = k; selfArt = a; break; }
+  if (!selfKey) die("✗ unregistered artifact — a reading is confirmed in a document the registry knows");
+  const st = readingsState(root, inst, p, readFrontmatter(p)[1], selfKey, arts);
+  if (st.broken) die(`✗ ${path.relative(root, st.file)} does not parse (${st.broken}) — nothing was written; a log that does not parse is repaired by hand, never appended to`);
+  if (st.ambiguous) die(`✗ ${arquivo} carries marks of ${st.ambiguous.length} prefixes (${st.ambiguous.map(([x, n]) => `${x}: ${n}`).join(", ")}) and its artifact '${selfKey}' declares none in the registry (reading_marks) — the machine will not guess which are this document's readings and which cite another's. Nothing was written`);
+  if (!st.marks.size) die(`✗ no reading marks in ${arquivo} — nothing to confirm (the mark is \`(XX-Ann)\` closing the sentence that is the agent's reading)`);
+  const named = new Set(), ranged = new Set(), unknown = [];
+  for (const tok of spec.split(",").map(s => s.trim()).filter(Boolean)) {
+    const r = /^(.+?)(\d+)\.\.(?:\1)?(\d+)$/.exec(tok);
+    if (r) { for (let n = +r[2]; n <= +r[3]; n++) for (const id of st.marks.keys()) { const mm = /^(.+?)(\d+)$/.exec(id); if (mm && mm[1] === r[1] && +mm[2] === n) ranged.add(id); } }
+    else if (st.marks.has(tok)) named.add(tok);
+    else unknown.push(tok);
+  }
+  if (unknown.length) die(`✗ not a mark of this document: ${unknown.join(", ")} — nothing was written (\`docod.mjs verify ${arquivo}\` lists the marks awaiting you)`);
+  const confirmedNow = new Set(st.confirmed);
+  const take = [], held = [], same = [];
+  for (const id of new Set([...named, ...ranged])) {
+    if (confirmedNow.has(id)) { same.push(id); continue; }
+    if (!named.has(id) && RISKY_KINDS.has(st.marks.get(id).kind)) { held.push(id); continue; }
+    take.push(id);
+  }
+  const num = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  take.sort(num); held.sort(num);
+  for (const id of take) if (RISKY_KINDS.has(st.marks.get(id).kind)) {
+    console.log(`  ${id} [${st.marks.get(id).kind}] — you are confirming:`);
+    for (const t of st.marks.get(id).texts) console.log(`    “${t.slice(0, 400)}${t.length > 400 ? "…" : ""}”`);
+  }
+  if (!take.length) {
+    console.log(`✗ nothing to confirm: ${same.length} already confirmed and unchanged` + (held.length ? `, ${held.length} held` : "") + ".");
+    if (held.length) console.log(`  HELD — never confirmed by a range, name each one: ${held.map(st.tag).join(", ")}`);
+    return 1;
+  }
+  const f = st.file;
+  return withQueueLock(f, () => {
+    const raw = fs.existsSync(f) ? fs.readFileSync(f, "utf-8") : "";
+    let items = [];
+    if (raw.trim()) { try { items = yload(raw); } catch (e) { die(`✗ ${f} does not parse — nothing was written: ${String(e.message).split("\n")[0]}`); } }
+    if (!Array.isArray(items)) die(`✗ ${f} is not a list of entries — nothing was written`);
+    const date = new Date().toISOString().slice(0, 10);
+    let n = 1; while (items.some(it => it?.key === `confirm-${date}-${String(n).padStart(2, "0")}`)) n++;
+    const key = `confirm-${date}-${String(n).padStart(2, "0")}`;
+    const rel = path.relative(root, p).split(path.sep).join("/");
+    const note = opt("--note");
+    const entry = {
+      key, question: `Do the agent's readings ${take.length === 1 ? take[0] : `${take[0]} … ${take[take.length - 1]} (${take.length})`} in ${rel} stand as written?`,
+      answer: "confirmed", provenance: "user-supplied",
+      asked_by: String(selfArt.owner ?? selfKey), answered_by: by, asked_at: date, affects: [selfKey],
+      ...(note ? { note } : {}),
+      confirms: { file: rel, marks: Object.fromEntries(take.map(id => [id, st.marks.get(id).hash])) },
+    };
+    const header = raw.trim() ? "" :
+      "# confirmations — the human's confirmation of an agent's readings, with the\n" +
+      "# hash of each sentence as confirmed. Written ONLY by `docod.mjs confirm`:\n" +
+      "# the state (confirmed · rewritten since · never confirmed) is derived from\n" +
+      "# this file by verify, never kept in a document's prose.\n";
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const candidate = (raw.trim() ? raw.replace(/\n*$/, "\n\n") : header) + ydump([entry], { sortKeys: false, lineWidth: 100 });
+    let parsed = null;
+    try { parsed = yload(candidate); } catch (e) { die(`✗ INTERNAL: candidate does not parse — nothing was written.\n  ${String(e.message).split("\n")[0]}`); }
+    if (!Array.isArray(parsed) || parsed.length !== items.length + 1 || parsed.filter(it => it?.key === key).length !== 1)
+      die("✗ INTERNAL: candidate does not hold exactly one new entry — nothing was written");
+    fs.writeFileSync(f, candidate);
+    console.log(`✓ ${take.length} reading(s) confirmed by ${by} · ${key} → ${path.relative(root, f)}`);
+    if (same.length) console.log(`  ${same.length} already confirmed and unchanged — left as they were`);
+    if (held.length) console.log(`  HELD, not confirmed — a reading that creates a rule, restricts someone outside or interprets a decision is never confirmed by a range. Name each: ${held.map(st.tag).join(", ")}`);
+    console.log("  The confirmation is of these sentences as they stand: rewrite one and it is pending again.");
+    return 0;
+  });
+}
 
 function eqFile(root, inst) {
   return path.join(root, docsRoot(inst), "decisions", "external-questions.yaml");
@@ -2207,6 +2513,23 @@ function cmdVerify(root, file) {
       for (const a2 of Object.values(arts))
         for (const f2 of findInstances(a2, root, inst, "*")) if (f2.endsWith(".md")) governed.add(path.resolve(f2));
       let docAnchors = 0, docMoved = 0, docExample = null;
+      // THE FORM THE FIELD ACTUALLY WRITES (1.29.0). 1.28.0 counted
+      // `file.md:834` and the project it was written for had none: its 165
+      // line citations in one contract read `system design L834`, `ADR-0012
+      // L140`, `FRD L412`. Written from a description, again, and silent on
+      // the real document. An `Lnnn` token in a governed document's prose is
+      // a line citation of some document; the machine cannot even re-read it
+      // (no file, no fragment), which is one more reason it should be an id.
+      let lRefs = 0, lExample = null, inFence = false;
+      for (const line of body0.split("\n")) {
+        if (/^\s*(?:>+\s*)?```/.test(line)) { inFence = !inFence; continue; }
+        if (inFence) continue;
+        const prose = line.replace(/`[^`]*`/g, "");
+        const n = (prose.match(/\bL\d{2,5}\b/g) || []).length;
+        if (!n) continue;
+        lRefs += n;
+        lExample ??= (/(?:(?!L\d)[\p{L}][\p{L}0-9-]*(?: (?!L\d)[\p{L}][\p{L}-]*)? )?\bL\d{2,5}\b/u.exec(prose) || [""])[0].trim();
+      }
       for (const line of body0.split("\n")) {
         const anchors = [...line.matchAll(ANCHOR)].filter(m => !TLD.test(m[2]));
         if (!anchors.length) continue;
@@ -2236,11 +2559,11 @@ function cmdVerify(root, file) {
         // the dossier's "anchors verified" is a checked number, not a claim.
         if (proven || drifted || rotted || unresolvable)
           oks.push(`snapshot evidence, as of NOW: ${proven} anchor(s) match the cited line, ${drifted} moved elsewhere in the file, ${rotted} no longer in the file, ${unresolvable} unresolvable path(s) — fresh snapshot ⇒ fix the transcription; old snapshot ⇒ drift since the record (expected; a new diagnosis measures it)`);
-        if (docAnchors)
-          oks.push(`snapshot evidence: ${docAnchors} reference(s) cite a governed document by LINE (e.g. ${docExample})` + (docMoved ? `, ${docMoved} no longer at that line` : "") + ` — observed, not warned: this record saw a moment. The next record cites the id or the §section; a governed document's lines move at every approval`);
+        if (docAnchors || lRefs)
+          oks.push(`snapshot evidence: ${docAnchors + lRefs} reference(s) cite a governed document by LINE (e.g. ${docExample ?? lExample})` + (docMoved ? `, ${docMoved} no longer at that line` : "") + ` — observed, not warned: this record saw a moment. The next record cites the id or the §section; a governed document's lines move at every approval`);
       } else {
-        if (docAnchors)
-          warns.push(`${docAnchors} reference(s) cite a GOVERNED DOCUMENT by line number (e.g. ${docExample})` + (docMoved ? ` — ${docMoved} already point at the wrong line` : "") + `. A governed document's lines move on every edit AND on every approval (the approval record grows the frontmatter above the body): cite the id or the §section instead. \`docod.mjs where <ID>\` prints where an id lives now, and an id does not move`);
+        if (docAnchors || lRefs)
+          warns.push(`${docAnchors + lRefs} reference(s) cite a GOVERNED DOCUMENT by line number (e.g. ${docExample ?? lExample})` + (lRefs ? ` — ${lRefs} in the \`Lnnn\` form, which names no file the machine could re-read` : "") + (docMoved ? ` — ${docMoved} already point at the wrong line` : "") + `. A governed document's lines move on every edit AND on every approval (the approval record grows the frontmatter above the body): cite the id or the §section instead. \`docod.mjs where <ID>\` prints where an id lives now, and an id does not move`);
         if (proven) oks.push(`prose evidence: ${proven} file:line anchor(s) verified — the observed fragment is present at the cited line`);
         if (naked)
           warns.push(`body anchors ${naked} reference(s) by NAKED file:line (no observed fragment alongside) — a bare line anchor rots on any edit of the cited file and nothing tells the citer; cite the anchor WITH the observed fragment in backticks on the same line, or reference by section name and declare the source in inputs[]`);
@@ -2250,6 +2573,66 @@ function cmdVerify(root, file) {
           warns.push(`${rotted} file:line anchor(s) carry an observed fragment that is GONE from the cited file — evidence rotted or was mis-transcribed; re-verify against the current code`);
         if (unresolvable)
           warns.push(`${unresolvable} file:line anchor(s) carry a fragment but the cited path could not be resolved to verify it — check the path is project-relative`);
+      }
+    }
+  }
+  // THE AGENT'S READINGS, COUNTED (1.29.0) — see readingMarks(). Derived on
+  // every run from the document and the confirmations log; the paragraph a
+  // field project rewrote on each of twenty-two rounds ("SD-A01 to SD-A124
+  // are confirmed, the rewritten sentence of SD-A106 goes back…") is this
+  // block, and nobody maintains it.
+  if (selfKey && p.endsWith(".md")) {
+    const rs = readingsState(root, inst, p, body0, selfKey, arts);
+    if (rs.broken) fails.push(`${path.relative(root, rs.file)} does not parse (${rs.broken}) — the confirmations of this document's readings cannot be read; possible LOSS, never "none confirmed"`);
+    else if (rs.ambiguous)
+      warns.push(`readings: this document carries marks of ${rs.ambiguous.length} prefixes (${rs.ambiguous.map(([x, n]) => `${x}: ${n}`).join(", ")}) and its artifact '${selfKey}' declares none in the registry (\`reading_marks\`) — the machine cannot tell this document's own readings from citations of another's, and does not guess: NONE is counted and \`confirm\` refuses. Declare the prefix in spec/artifacts.yaml`);
+    else if (rs.marks.size) {
+      const kinds = Object.entries(rs.kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(" · ");
+      oks.push(`agent readings: ${rs.marks.size} mark(s) — ${rs.confirmed.length} confirmed · ${rs.rewritten.length} rewritten since confirmation · ${rs.pending.length} never confirmed (${kinds})`);
+      const cmd = `docod.mjs confirm ${path.relative(root, p)} --marks <ids> --by <who>`;
+      if (rs.rewritten.length)
+        warns.push(`readings: ${rs.rewritten.length} sentence(s) were REWRITTEN after the human confirmed them — ${rs.rewritten.slice(0, 10).map(rs.tag).join(", ")}${rs.rewritten.length > 10 ? ", …" : ""}. The confirmation was of the old wording; the new one awaits the human again (${cmd})`);
+      if (rs.pending.length) {
+        const risky = rs.pending.filter(id => RISKY_KINDS.has(rs.marks.get(id).kind));
+        const first = [...risky, ...rs.pending.filter(id => !risky.includes(id))];
+        warns.push(`readings: ${rs.pending.length} agent reading(s) NEVER confirmed by the human — ${first.slice(0, 10).map(rs.tag).join(", ")}${first.length > 10 ? ", …" : ""}` +
+          (risky.length ? `. ${risky.length} of them create a rule, restrict someone outside or interpret a decision: those are read ONE BY ONE and named in the command, never confirmed by a range` : "") +
+          `. An agent's reading is not the user's decision until the user says so: ${cmd}` +
+          (rs.confirmed.length + rs.rewritten.length === 0 ? " — and if these were confirmed before 1.29.0 and recorded in prose, one command with the range records them" : ""));
+      }
+    }
+  }
+  // THE SOURCE A SENTENCE CITES EXISTS (1.29.0). The field closes a sentence
+  // with the decisions-log key of the answer it rests on — (`frd-q04-persona`).
+  // A key that no log holds is a source that does not exist: a typo, or an
+  // answer that was never recorded. Checked only in parentheses (the source
+  // position) and only when the document demonstrably uses the convention —
+  // at least one cited key resolves — so a backticked slug that is a package
+  // name never rings.
+  if (selfKey && p.endsWith(".md") && arts["decisions"]) {
+    const keys = new Set();
+    let unreadable = 0;
+    // the logs are one file PER AGENT ({agent} in the registry's path, which
+    // the instance finder does not expand): every agent's log is searched
+    const logs = new Set();
+    for (const tpl of Object.values(arts["decisions"].path || {}))
+      for (const pat of resolvePaths(tpl.replaceAll("{agent}", "*"), root, inst, "*")) for (const lf of globq(pat)) logs.add(lf);
+    for (const lf of logs) {
+      if (!/\.ya?ml$/.test(lf) || !fs.existsSync(lf) || !fs.statSync(lf).isFile()) continue;
+      let d; try { d = yload(fs.readFileSync(lf, "utf-8")); } catch { unreadable++; continue; }
+      for (const it of Array.isArray(d) ? d : Object.values(d ?? {}).flat())
+        for (const k of [it?.key, it?.id]) if (typeof k === "string") keys.add(k);
+    }
+    if (keys.size) {
+      const cited = new Set();
+      for (const par of body0.matchAll(/\(([^()]{3,400})\)/g))
+        for (const k of par[1].matchAll(/`([a-z0-9]+(?:-[a-z0-9]+){2,})`/g)) cited.add(k[1]);
+      const hit = [...cited].filter(k => keys.has(k)), miss = [...cited].filter(k => !keys.has(k));
+      if (hit.length) {
+        oks.push(`sources: ${hit.length} decisions-log key(s) cited in this document resolve to a recorded answer`);
+        if (miss.length)
+          warns.push(`sources: ${miss.length} cited key(s) are in NO decisions log — ${miss.slice(0, 5).map(k => "`" + k + "`").join(", ")}${miss.length > 5 ? ", …" : ""}. A sentence that rests on an answer nobody recorded rests on nothing: record the answer, or fix the key` +
+            (unreadable ? ` (${unreadable} log file(s) did not parse and were not searched — the key may live there)` : ""));
       }
     }
   }
@@ -2723,6 +3106,10 @@ function main() {
       return cmdWs(root, sub, pos[1] ?? null, opt("--reason"), opt("--name"));
     }
     case "observe":  return cmdObserve(root, argv.includes("--record"));
+    case "confirm": {
+      if (!pos[0]) die('usage: docod.mjs confirm <file> --marks <ID>[,<ID>|<ID>..<ID>]... --by <who> [--note "..."]');
+      return cmdConfirm(root, pos[0], opt);
+    }
     case "where": {
       if (!pos[0]) die("usage: docod.mjs where <ID>   (RF-037, COMP-02, DIV-API-08, ADR-0017 — prints where the id is defined now, and who cites it)");
       return cmdWhere(root, pos[0]);
@@ -2734,7 +3121,7 @@ function main() {
       return cmdQuestion(root, sub, pos, opt);
     }
     default:
-      die("commands: status [--ws X] · continue <ws> · start · report · verify <file> · rebless · approve <file> --by <who> · ws list|done|abandon · question add|answer · observe [--record] · where <ID>");
+      die("commands: status [--ws X] · continue <ws> · start · report · verify <file> · rebless · approve <file> --by <who> · ws list|done|abandon · question add|answer · observe [--record] · where <ID> · confirm <file> --marks … --by <who>");
   }
 }
 

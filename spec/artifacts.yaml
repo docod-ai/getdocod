@@ -1,4 +1,4 @@
-specVersion: "1.28.0"
+specVersion: "1.29.0"
 
 # =============================================================================
 # LAYER 2 — ARTIFACT REGISTRY  ·  NEUTRAL
@@ -499,6 +499,7 @@ artifacts:
   system-design:
     stage: orchestrate
     owner: system-design
+    reading_marks: [SD-A]     # the mark of this artifact's own readings: (SD-A117 · kind) — agent.yaml § readings_discipline
     delivers: "Architecture, components, flows, interfaces, scale"
     scope: [project, target]
     path:
@@ -557,6 +558,7 @@ artifacts:
   api-contract:
     stage: orchestrate
     owner: api-contract
+    reading_marks: [AC-A, AC-]   # canonical (AC-A12 · kind); the bare AC-nn of contracts written before 1.29.0 is read too
     delivers: "The contract between components: endpoint, event, payload, error, idempotency, versioning"
     scope: [project, target]
     path:

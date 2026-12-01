@@ -5,6 +5,89 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.29.0] — 2026-12-01
+
+The agent's readings — the first item of the gate-economy plan, built from
+two real documents the author sent, read before a line of it was written.
+What they showed: the project had already built the mechanism by hand.
+Every sentence closed with its source in parentheses (a decisions-log key,
+an ADR section, an RF), and the sentences that were the AGENT'S OWN READING
+closed with a numbered mark instead — `(SD-A117)`, `(AC-34)`: 101 marks in
+one system design, 91 in one contract. And the register of which marks the
+human had confirmed was a prose paragraph at the top of each document,
+rewritten on each of twenty-two rounds. The method had one line for all of
+it ("high confidence becomes a reviewable assertion") and no vocabulary, no
+place for the confirmation, no reader.
+
+Added: the mark. `(<PREFIX>-A<n> · kind)` closes the sentence, the
+paragraph or the block that is the agent's own reading; a sentence that
+only restates a source closes with the source and carries no mark. The kind
+is method vocabulary — `rule`, `restricts`, `interprets`, `reading` — the
+producer's declaration and the design review's check. agent.yaml §
+readings_discipline holds the rule; system-design and api-contract carry it
+as postconditions; the design review verifies the kinds.
+
+Added: a restriction on someone outside the document — a module author, a
+consumer, another team — is never born as a reading. It is asked, or it
+cites the decision that made it. Three field misses behind it (a
+prohibition on module authors, a reference column's type, a reverse
+migration imposed on third parties), all of which entered as assertions and
+were confirmed in block with hundreds of others. Ring 2 of the amputation
+audit, in the form the field armed it.
+
+Added: `docod.mjs confirm <file> --marks <ids> --by <who>` — the human's
+act, like approve. A range confirms the plain readings in it; `rule`,
+`restricts` and `interprets` are never confirmed by a range: each is named
+and its sentence printed before the record is written. The command records
+the hash of every confirmed sentence in a confirmations log the runtime
+alone writes.
+
+Added: the state is derived. `verify` prints confirmed · rewritten since
+confirmation · never confirmed, on every run; a sentence that changes after
+its confirmation is pending again by itself. `approve` lists the readings
+still unconfirmed by id, the risky kinds first — printed, never blocking.
+`where <mark>` prints the sentence a mark closes and its state. No document
+carries a paragraph saying which marks are confirmed.
+
+Added: the source a sentence cites exists. A decisions-log key cited in
+parentheses that no log holds warns; checked only when the document
+demonstrably uses the convention.
+
+Fixed, 1.28.0's line-citation count: it read `file.md:834`, and the project
+it was written for had none in that form — its 164 line citations in one
+contract read `system design L834`, `ADR-0012 L140`. Written from a
+description; silent on the real document. `Lnnn` citations in a governed
+document's prose are now counted with the others.
+
+Corrected before the commit, by the verifying agent: the first draft told
+a document's own marks from citations of another's by MAJORITY — the prefix
+seen most often — which holds on the two real documents and breaks on a
+contract with one reading of its own that cites four of the system
+design's: its own mark vanished, the four citations were listed as its
+pending readings, and `confirm` would have recorded them as confirmed
+there. Ownership is now DECLARED: `reading_marks` in the registry
+(system-design: SD-A; api-contract: AC-A, and the bare AC-nn of contracts
+written before this release). An artifact that declares none treats
+another artifact's prefix as a citation, and with several undeclared
+prefixes left the machine does not choose: it says so, counts none, and
+`confirm` refuses. And the kind is read only after the `·` — a word in a
+remark (`(SD-A10, the reading of ADR-3)`) declares nothing.
+
+Read from the real documents while building, each caught before shipping:
+two marks may close one sentence; a mark
+alone on a line closes the block above it; a mark ending its line with a
+colon opens the list below. A semicolon is not a sentence boundary: cutting
+there would leave the head of a sentence outside its hash, and a
+confirmation that survives a rewrite is the reassuring lie.
+
+For a project that confirmed its readings before this release and recorded
+that in prose: one `confirm` with the range, per document, records them as
+they stand. Marks without a kind are read and counted as unclassified.
+
+`tests/verify-readings.sh` holds the above.
+
+specVersion → 1.29.0 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.28.0] — 2026-12-01
 
 The tool stops charging. A field report after two weeks on one project, asked

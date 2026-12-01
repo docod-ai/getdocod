@@ -36,6 +36,8 @@ contract:
         - "judgment: An `approved` verdict claims that no problem was FOUND, never that there is no problem — the review states what it attacked; it never asserts the artifact's correctness"
         - "evidence: An absence finding (no SLI has a number, no component serves RF-x, nothing handles the failure path) names the search that produced it — which sections or artifacts were read, exactly enough to re-run"
         - "judgment: Traceability in both directions: RF without a component AND component without an RF"
+        - "judgment: The KIND of every agent reading in the artifact was checked against its sentence (agent.yaml § readings_discipline): a reading that restricts someone outside the document, creates a rule or extends a user decision, and is declared `reading` or carries no kind, is a finding — the kind decides whether the human reads it alone or confirms it in a range"
+        - "evidence: The readings `verify` reports as never confirmed or rewritten since confirmation are listed in the review by id — the human's gate is told what it is still being asked to vouch for"
         - "judgment: No new requirement was invented — that is a traceability finding, not a demand"
         - "judgment: Nothing was written into another agent's artifact, including the status field"
         - "judgment: Systemic impact was not reproduced: if relevant, the `impact-analysis` was triggered"
