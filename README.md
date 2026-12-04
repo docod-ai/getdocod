@@ -986,9 +986,19 @@ Codex is a fully materialized adapter as of 1.14.0. It provides:
 - explicit hand-back questions and parent-session verification;
 - honest degradation when browser, documentation or web tooling is unavailable.
 
+### Gemini CLI
+
+Gemini CLI is a fully materialized adapter as of 1.30.0. It provides:
+
+- native `/docod:*` slash commands via directory-namespaced TOML files in `.gemini/commands/docod/`;
+- workspace subagents in `.gemini/agents/docod-*.md` (thin envelopes reading `.docod/agents/<key>.md`, with `docod-tech-lead` restricted to `consolidate_diagnostic`);
+- workspace skill links in `.gemini/skills/docod-*`;
+- `GEMINI.md` workspace discovery instructions;
+- explicit hand-back questions, parent-session `verify`, and honest degradation when optional MCP tools are unavailable.
+
 The command vocabulary does not change between harnesses. `/docod:start` in
-Claude Code and `/docod:start` in Codex resolve to the same layer-2 command
-contract.
+Claude Code, `/docod:start` in Codex and `/docod:start` in Gemini CLI resolve
+to the same layer-2 command contract.
 
 ### The regulated profile
 
@@ -1035,7 +1045,7 @@ git clone https://github.com/docod-ai/getdocod
 ./getdocod/install.sh /path/to/your/project --adapter codex
 ```
 
-Supported values are `claude-code`, `codex`, and `agents-1`. Omitting
+Supported values are `claude-code`, `codex`, `gemini`, and `agents-1`. Omitting
 `--adapter` preserves the historical default, `claude-code`. Once created,
 `docod.yaml` is the authority: the installer refuses a conflicting flag rather
 than silently rewriting the user's instance.
@@ -1120,11 +1130,23 @@ Codex project-scoped custom agents when `adapter: codex`.
 .agents/skills/docod-*
 Codex/AGENTS-compatible skill links and the DOCOD command router.
 
+.gemini/agents/docod-*.md
+Gemini CLI workspace subagents when `adapter: gemini`.
+
+.gemini/commands/docod/*.toml
+Gemini CLI native `/docod:*` custom commands when `adapter: gemini`.
+
+.gemini/skills/docod-*
+Gemini CLI workspace skill links when `adapter: gemini`.
+
 CLAUDE.md
 A namespaced DOCOD discovery block.
 
 AGENTS.md
 Created as a link when appropriate, allowing compatible harnesses to discover the method.
+
+GEMINI.md
+Created as a link (or updated in place with only our marked block) when `adapter: gemini`.
 ```
 
 Everything DOCOD owns is namespaced.

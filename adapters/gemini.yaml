@@ -1,0 +1,148 @@
+specVersion: "1.30.0"
+
+# =============================================================================
+# LAYER 3 — ADAPTER: GEMINI CLI · PLUGGABLE
+#
+# Gemini CLI reads GEMINI.md at the workspace root, workspace skills under
+# .gemini/skills/, workspace subagents under .gemini/agents/*.md, and
+# directory-namespaced TOML slash commands under .gemini/commands/<ns>/<cmd>.toml.
+# Placing the ten DOCOD commands in .gemini/commands/docod/*.toml exposes the
+# exact /docod:* public namespace natively.
+# =============================================================================
+
+adapter:
+  key: gemini
+  name: "Gemini CLI"
+  vendor: google
+  default: false
+
+capabilities:
+  web_search:  { tool: "google_web_search" }
+  web_fetch:   { tool: "web_fetch" }
+  doc_lookup:  { tool: "mcp__Context7__get-library-docs", mcp: "Context7",
+                 external: true, degraded_to: "google_web_search + web_fetch (native)",
+                 install: "gemini mcp add context7 -- npx -y @upstash/context7-mcp" }
+  code_search: { tool: "grep_search", degraded_to: "run_shell_command (rg/grep)" }
+  code_edit:   { tool: "replace", note: "paired with write_file for new files" }
+  shell:       { tool: "run_shell_command" }
+  vcs_diff:    { tool: "run_shell_command", cmd: "git diff" }
+  vcs_history: { tool: "run_shell_command", cmd: "git log" }
+  browser_e2e: { tool: "mcp__playwright__*", mcp: "playwright",
+                 external: true, degraded_to: null,
+                 install: "gemini mcp add playwright -- npx -y @playwright/mcp",
+                 note: "without it, the qa-executor marks interface verification as NOT VERIFIED — never pretends" }
+  a11y_audit:  { tool: "mcp__playwright__*", mcp: "playwright",
+                 external: true, degraded_to: null,
+                 install: "gemini mcp add playwright -- npx -y @playwright/mcp",
+                 note: "playwright + axe. Same honest degradation as browser_e2e" }
+  calculator:  { tool: "run_shell_command", cmd: "node -e" }
+  ask_user:    { tool: "main-session user input", runtime_defined: true,
+                 note: "subagents hand back QUESTIONS FOR THE USER: to the parent session" }
+
+promote:
+  index:
+    path: "GEMINI.md"
+    mode: generate
+    note: "Gemini CLI loads hierarchical workspace instructions from GEMINI.md"
+  rules:
+    - { artifact: coding-standards,   to: ".agents/rules/code-standards.md" }
+    - { artifact: testing-guidelines, to: ".agents/rules/tests.md" }
+    - { artifact: security-rules,     to: ".agents/rules/security.md" }
+    - { artifact: system-design,      to: ".agents/rules/architecture.md" }
+    - { artifact: cicd-guidelines,    to: ".agents/rules/cicd.md" }
+  skills:
+    root: ".gemini/skills/"
+    from: ".agents/docod/skills/"
+    mode: symlink
+
+invoke:
+  mode: subagent
+  agentsRoot: ".gemini/agents/"
+  commandsRoot: ".gemini/commands/docod/"
+  skillsRoot: ".gemini/skills/"
+  sync: "install.sh <project root> --adapter gemini — pure bash, zero dependencies; idempotent and merge-safe"
+  commands:
+    namespace: "/docod:"
+    native: "directory-namespaced TOML custom commands in .gemini/commands/docod/*.toml using {{args}}"
+    repository_fallback: "GEMINI.md / AGENTS.md literal namespace"
+  materialization: |
+    One workspace subagent per DOCOD producer in .gemini/agents/docod-<key>.md
+    (Markdown with YAML frontmatter), generated as a thin envelope whose first
+    instruction is to read .docod/agents/<key>.md in full. The tech-lead
+    subagent is restricted to consolidate_diagnostic; sparring, counsel and
+    guide remain a main-session conversation via /docod:lead.
+
+    All ten public orchestration commands materialize natively under
+    .gemini/commands/docod/<cmd>.toml (status, start, continue, approve, ws,
+    run, report, lead, loop, diagnose), exposing /docod:<cmd> via Gemini CLI's
+    directory-based command namespacing with {{args}} argument substitution.
+    Workspace skills symlink into .gemini/skills/docod-* and workspace
+    discovery instructions live in GEMINI.md (plus CLAUDE.md / AGENTS.md).
+
+    Every generated file carries `generated-by: docod`. A namesake without the
+    marker is user-owned and is warned-and-skipped, never overwritten.
+
+enforcement:
+  deterministic:
+    mechanism: in-band-plus-external-verify
+    contract: |
+      The producing subagent runs the declared computable checks and shows
+      command plus output. The parent command session independently runs
+      `node .docod/docod.mjs verify <artifact>` before accepting delivery.
+  evidence:
+    mechanism: in-band
+    contract: |
+      Evidence is command output and file:line content, not an agent's claim.
+      A missing optional tool degrades to NOT VERIFIED and remains visible.
+  judgment:
+    mechanism: none
+    contract: |
+      Judgment remains a separate agent gate and, ultimately, a human act.
+
+# -----------------------------------------------------------------------------
+# COERCION — the regulated profile (optional; cooperation is the method)
+# Six shared points (same contract as claude-code, codex and agents-1). Policy
+# and sandbox settings depend on the Gemini CLI deployment; the vendor-neutral
+# floor for every point remains branch protection, required review, and the
+# runtime's exit codes in CI.
+# -----------------------------------------------------------------------------
+coercion:
+  points:
+    approval_gate:
+      need: "only a human writes `approved`; agents deliver draft/review"
+      mechanism: null
+      runtime_defined: true
+      floor: "branch protection + CODEOWNERS on {docsRoot}: an approval edit reaches the trunk only through a human-reviewed PR"
+    hook_integrity:
+      need: "the gates' checks cannot be disabled locally"
+      mechanism: null
+      runtime_defined: true
+      floor: "CI re-runs verify and the validators server-side; a locally skipped check fails the required status anyway"
+    supply_chain:
+      need: "skills, extensions and MCP servers come from an approved source only"
+      mechanism: "workspace trust and enterprise policy govern which MCP servers, extensions and skills Gemini CLI loads"
+      runtime_defined: true
+      floor: "harness config under version control and review; drift is caught by diff, not prevented"
+    sandbox_egress:
+      need: "network allowlist and credential isolation BELOW the tool layer"
+      mechanism: "Gemini CLI sandbox mode (--sandbox / container profile) and tool approval policy, where pinned by deployment"
+      runtime_defined: true
+      floor: "none below the OS. Declared: without a pinned sandbox this point is cooperation only"
+    merge_gate:
+      need: "nothing integrates without verify and the owed reviews"
+      mechanism: "branch protection with required checks running `node .docod/docod.mjs verify` on governed artifacts"
+      floor: "this point IS the vendor-neutral floor"
+    config_regression:
+      need: "agent-configuration changes run the evals suite (artifacts.yaml § evals, 1.17.0)"
+      mechanism: "a CI job on any change to GEMINI.md, .gemini/ skills/commands/agents or {docsRoot}standards/: run the suite non-interactively and gate on the qa-executor's recorded pass rate"
+      floor: "CI is the floor"
+
+conformance:
+  supports_all_capabilities: conditional
+  degraded: [doc_lookup]
+  unavailable_without_external_tooling: [browser_e2e, a11y_audit]
+  enforcement:
+    deterministic: "producer evidence plus parent-run external verify"
+    evidence: "full when capability exists; explicit NOT VERIFIED otherwise"
+    judgment: "n/a by definition"
+  interactive: "main-session questions; subagents use the QUESTIONS FOR THE USER: hand-back protocol"

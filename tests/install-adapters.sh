@@ -104,6 +104,56 @@ grep -q 'refusing to publish invalid Codex agent' "$BROKEN_LOG" || fail "install
 assert_absent "$BROKEN_TARGET/.codex/agents/docod-api-contract.toml"
 assert_absent "$BROKEN_TARGET/.docod/.codex-agent-api-contract.toml.tmp"
 
+# Gemini CLI materialization: 28 Markdown subagents, 10 namespaced TOML
+# commands (/docod:*), 13 workspace skill links, GEMINI.md root context,
+# user-owned collision preservation, idempotent reinstall and clean retirement.
+GEMINI="$TMP/gemini"
+mkdir -p "$GEMINI/.gemini/agents" "$GEMINI/.gemini/commands/docod"
+printf '%s\n' '---' 'name: docod-frd' 'description: "mine"' '---' 'user-owned agent' > "$GEMINI/.gemini/agents/docod-frd.md"
+printf '%s\n' '# user-owned command' 'description = "mine"' 'prompt = "mine"' > "$GEMINI/.gemini/commands/docod/status.toml"
+LC_ALL=C bash "$ROOT/install.sh" "$GEMINI" --adapter gemini >/dev/null
+grep -q '^adapter: gemini$' "$GEMINI/docod.yaml" || fail "Gemini adapter not recorded"
+grep -q '^user-owned agent$' "$GEMINI/.gemini/agents/docod-frd.md" || fail "user-owned Gemini agent was overwritten"
+grep -q '^# user-owned command$' "$GEMINI/.gemini/commands/docod/status.toml" || fail "user-owned Gemini command was overwritten"
+assert_count "$(find "$GEMINI/.gemini/agents" -maxdepth 1 -name 'docod-*.md' | wc -l | tr -d ' ')" "28" "Gemini agents including preserved collision"
+assert_count "$(find "$GEMINI/.gemini/commands/docod" -maxdepth 1 -name '*.toml' | wc -l | tr -d ' ')" "10" "Gemini commands including preserved collision"
+assert_count "$(find "$GEMINI/.gemini/skills" -mindepth 1 -maxdepth 1 -type l | wc -l | tr -d ' ')" "13" "Gemini skill links"
+[ -e "$GEMINI/GEMINI.md" ] || fail "missing GEMINI.md"
+assert_absent "$GEMINI/.claude/commands"
+assert_absent "$GEMINI/.claude/agents"
+assert_absent "$GEMINI/.codex/agents"
+python3 - "$GEMINI" <<'PY'
+import pathlib, sys, tomllib
+root = pathlib.Path(sys.argv[1])
+expected_cmds = {"status", "start", "continue", "approve", "ws", "run", "report", "lead", "loop", "diagnose"}
+found_cmds = {p.stem for p in (root / ".gemini/commands/docod").glob("*.toml")}
+assert found_cmds == expected_cmds, f"Gemini commands mismatch: {found_cmds}"
+for p in (root / ".gemini/commands/docod").glob("*.toml"):
+    with p.open("rb") as fh:
+        data = tomllib.load(fh)
+    assert data["description"], f"empty description in {p}"
+    assert data["prompt"], f"empty prompt in {p}"
+    if p.stem in {"continue", "approve", "ws", "run", "lead", "loop", "diagnose"}:
+        assert "{{args}}" in data["prompt"], f"missing {{{{args}}}} in {p}"
+for p in (root / ".gemini/agents").glob("docod-*.md"):
+    text = p.read_bytes().decode("utf-8")
+    assert text.startswith("---\n"), f"missing frontmatter in {p}"
+PY
+# Reinstall is idempotent and mismatch refuses.
+bash "$ROOT/install.sh" "$GEMINI" --adapter gemini >/dev/null
+if bash "$ROOT/install.sh" "$GEMINI" --adapter codex >/dev/null 2>&1; then
+  fail "Gemini adapter mismatch should refuse"
+fi
+# Switching away retires only DOCOD-owned Gemini surfaces; user-owned namesakes survive.
+sed -i.bak 's/^adapter: gemini$/adapter: agents-1/' "$GEMINI/docod.yaml"
+rm -f "$GEMINI/docod.yaml.bak"
+bash "$ROOT/install.sh" "$GEMINI" --adapter agents-1 >/dev/null
+assert_count "$(find "$GEMINI/.gemini/agents" -maxdepth 1 -name 'docod-*.md' | wc -l | tr -d ' ')" "1" "user-owned Gemini agent after adapter switch"
+assert_count "$(find "$GEMINI/.gemini/commands/docod" -maxdepth 1 -name '*.toml' | wc -l | tr -d ' ')" "1" "user-owned Gemini command after adapter switch"
+grep -q '^user-owned agent$' "$GEMINI/.gemini/agents/docod-frd.md" || fail "adapter switch removed user-owned Gemini agent"
+grep -q '^# user-owned command$' "$GEMINI/.gemini/commands/docod/status.toml" || fail "adapter switch removed user-owned Gemini command"
+assert_count "$(find "$GEMINI/.gemini/skills" -mindepth 1 -maxdepth 1 -type l | wc -l | tr -d ' ')" "0" "Gemini skill links retired on adapter switch"
+
 # Neutral materialization stays free of vendor-specific agent directories.
 NEUTRAL="$TMP/agents-1"
 mkdir -p "$NEUTRAL"
@@ -140,7 +190,7 @@ PY
 COMMENTED="$TMP/commented"
 mkdir -p "$COMMENTED"
 cat > "$COMMENTED/docod.yaml" <<'YAML'
-specVersion: "1.29.2"
+specVersion: "1.30.0"
 project:
   name: commented
   spec: ./.docod/spec/

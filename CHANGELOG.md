@@ -5,6 +5,30 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.30.0] — 2026-12-04
+
+Native Gemini CLI adapter — the fourth harness profile, materialized like
+Claude Code and Codex, with the same public `/docod:*` command contract:
+
+- **Gemini CLI adapter (`adapters/gemini.yaml` + `install.sh --adapter gemini`)**:
+  full Layer 3 materialization for Gemini CLI with all 12 capabilities bound
+  and the 6 shared coercion points declared. Generates:
+  - 10 directory-namespaced TOML commands in `.gemini/commands/docod/*.toml`
+    using `{{args}}` (natively exposing `/docod:status`, `/docod:start`,
+    `/docod:continue`, `/docod:approve`, `/docod:ws`, `/docod:run`,
+    `/docod:report`, `/docod:lead`, `/docod:loop`, `/docod:diagnose`);
+  - 28 workspace subagents in `.gemini/agents/docod-*.md` (thin envelopes
+    reading `.docod/agents/<key>.md` in full, with `docod-tech-lead` restricted
+    to `consolidate_diagnostic`);
+  - 13 workspace skill links in `.gemini/skills/docod-*` and `GEMINI.md` root
+    discovery instructions;
+  - strict UTF-8 validation before publish, user-owned namesake preservation
+    (`generated-by: docod`), and clean retirement when switching adapters.
+  Validated by `validate-layers.py` and exercised end-to-end (including
+  `tomllib` parsing of all 10 commands) in `tests/install-adapters.sh`.
+
+specVersion → 1.30.0 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.29.2] — 2026-12-04
 
 Wave 0 runtime hardening and permanent regression net — closing every silent

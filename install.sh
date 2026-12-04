@@ -2,7 +2,7 @@
 # =============================================================================
 # install.sh — installs the DOCOD bundle into a project.   100% bash: ZERO deps.
 #
-#   ./install.sh /path/to/project [--adapter claude-code|codex|agents-1]
+#   ./install.sh /path/to/project [--adapter claude-code|codex|gemini|agents-1]
 #
 # What it does, and the policy of each step:
 #
@@ -26,6 +26,10 @@
 #   <project>/.codex/agents/docod-*    ← Codex project-scoped custom agents.
 #   <project>/.agents/skills/docod-*   ← Codex/AGENTS skill discovery links,
 #                                        including the /docod:* router.
+#   <project>/.gemini/agents/docod-*   ← Gemini CLI workspace subagents.
+#   <project>/.gemini/commands/docod/  ← Gemini CLI namespaced TOML commands
+#                                        (/docod:* via directory namespace).
+#   <project>/.gemini/skills/docod-*   ← Gemini CLI workspace skill links.
 #
 # THE MERGE RULE, one line: everything of ours lives namespaced (docod), and
 # what is not ours we never touch — not even to "help".
@@ -38,7 +42,7 @@
 set -euo pipefail
 
 BUNDLE="$(cd "$(dirname "$0")" && pwd)"
-TARGET="${1:?usage: install.sh /path/to/project [--adapter claude-code|codex|agents-1]}"
+TARGET="${1:?usage: install.sh /path/to/project [--adapter claude-code|codex|gemini|agents-1]}"
 shift
 REQUESTED_ADAPTER=""
 while [ "$#" -gt 0 ]; do
@@ -48,13 +52,13 @@ while [ "$#" -gt 0 ]; do
       REQUESTED_ADAPTER="$2"; shift 2 ;;
     *)
       echo "✗ unknown option: $1"
-      echo "  usage: install.sh /path/to/project [--adapter claude-code|codex|agents-1]"
+      echo "  usage: install.sh /path/to/project [--adapter claude-code|codex|gemini|agents-1]"
       exit 1 ;;
   esac
 done
 case "${REQUESTED_ADAPTER:-claude-code}" in
-  claude-code|codex|agents-1) ;;
-  *) echo "✗ unknown adapter: $REQUESTED_ADAPTER (expected claude-code, codex, or agents-1)"; exit 1 ;;
+  claude-code|codex|gemini|agents-1) ;;
+  *) echo "✗ unknown adapter: $REQUESTED_ADAPTER (expected claude-code, codex, gemini, or agents-1)"; exit 1 ;;
 esac
 
 # Shorten a UTF-8 description without ever slicing its byte stream. Length is
@@ -156,7 +160,7 @@ echo "   ✓ bundle → .docod/"
 # ── 2. the instance (the user's; never overwrite)
 if [ ! -f "$TARGET/docod.yaml" ]; then
   cat > "$TARGET/docod.yaml" <<YAML
-specVersion: "1.29.2"
+specVersion: "1.30.0"
 
 # DOCOD INSTANCE — layer 4. This file is YOURS: the installer never overwrites
 # it. Adjust topology and targets to the shape of your repo.
@@ -214,7 +218,7 @@ fi
 ADAPTER="$(sed -n 's/^adapter: *//p' "$TARGET/docod.yaml" | head -1 | sed 's/ *#.*$//; s/^["'"'"']//; s/["'"'"'] *$//; s/ *$//')"
 ADAPTER="${ADAPTER:-agents-1}"
 case "$ADAPTER" in
-  claude-code|codex|agents-1) ;;
+  claude-code|codex|gemini|agents-1) ;;
   *) echo "✗ docod.yaml selects unknown adapter: $ADAPTER"; exit 1 ;;
 esac
 if [ -n "$REQUESTED_ADAPTER" ] && [ "$REQUESTED_ADAPTER" != "$ADAPTER" ]; then
@@ -257,7 +261,30 @@ if [ "$ADAPTER" != "codex" ]; then
     rm "$old"
   fi
 fi
-if [ "$ADAPTER" = "claude-code" ] && [ -d "$TARGET/.agents/skills" ]; then
+if [ "$ADAPTER" != "gemini" ]; then
+  if [ -d "$TARGET/.gemini/agents" ]; then
+    for old in "$TARGET/.gemini/agents"/docod-*.md; do
+      [ -f "$old" ] || continue
+      grep -q 'generated-by: docod' "$old" && rm "$old"
+    done
+  fi
+  if [ -d "$TARGET/.gemini/commands/docod" ]; then
+    for old in "$TARGET/.gemini/commands/docod"/*.toml; do
+      [ -f "$old" ] || continue
+      grep -q 'generated-by: docod' "$old" && rm "$old"
+    done
+    rmdir "$TARGET/.gemini/commands/docod" 2>/dev/null || true
+  fi
+  if [ -d "$TARGET/.gemini/skills" ]; then
+    for old in "$TARGET/.gemini/skills"/docod-*; do
+      [ -L "$old" ] || continue
+      case "$(readlink "$old")" in
+        ../../.agents/docod/skills/*) rm "$old" ;;
+      esac
+    done
+  fi
+fi
+if { [ "$ADAPTER" = "claude-code" ] || [ "$ADAPTER" = "gemini" ]; } && [ -d "$TARGET/.agents/skills" ]; then
   for old in "$TARGET/.agents/skills"/docod-*; do
     [ -L "$old" ] || continue
     case "$(readlink "$old")" in
@@ -348,6 +375,15 @@ if [ "$ADAPTER" = "claude-code" ]; then
     ln -s "../../.agents/docod/skills/$k" "$link"; LINKED=$((LINKED+1))
   done
   echo "   ✓ skills → .agents/docod/skills/ · $LINKED Claude discovery links"
+elif [ "$ADAPTER" = "gemini" ]; then
+  mkdir -p "$TARGET/.gemini/skills"
+  for d in "$TARGET/.agents/docod/skills"/*/; do
+    k="$(basename "$d")"; link="$TARGET/.gemini/skills/docod-$k"
+    if [ -L "$link" ]; then rm "$link"
+    elif [ -e "$link" ]; then SKIPPED="$SKIPPED docod-$k"; continue; fi
+    ln -s "../../.agents/docod/skills/$k" "$link"; LINKED=$((LINKED+1))
+  done
+  echo "   ✓ skills → .agents/docod/skills/ · $LINKED Gemini discovery links"
 else
   mkdir -p "$TARGET/.agents/skills"
   for d in "$TARGET/.agents/docod/skills"/*/; do
@@ -608,6 +644,144 @@ AGENT
   [ -n "$CSKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$CSKIP"
 fi
 
+# ── 4c. Gemini CLI workspace subagents → .gemini/agents/docod-<key>.md
+# Thin Markdown envelopes with YAML frontmatter (name + description). Each reads
+# .docod/agents/<key>.md in full; tech-lead is restricted to consolidate_diagnostic.
+if [ "$ADAPTER" = "gemini" ]; then
+  GAG="$TARGET/.gemini/agents"
+  mkdir -p "$GAG"
+  GN=0; GSKIP=""
+  for f in "$TARGET/.docod/agents"/*.md; do
+    key="$(basename "$f" .md)"
+    [ "$key" = "tech-lead" ] && continue
+    out="$GAG/docod-$key.md"
+    if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+      GSKIP="$GSKIP docod-$key"; continue
+    fi
+    fm="$(awk '/^---$/{c++; next} c==1{print} c>=2{exit}' "$f")"
+    desc="$(printf '%s\n' "$fm" | sed -n 's/^description: *//p' | head -1 | sed 's/^"//; s/"$//')"
+    desc="$(docod_shorten_description "$desc" 140)"
+    desc="$(printf '%s' "$desc" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    inter="$(printf '%s\n' "$fm" | grep -c '^interactive: true' || true)"
+    actions="$(printf '%s\n' "$fm" | awk '/^  actions:$/{a=1; next} a && /^    [a-z_]+:$/{gsub(/[: ]/,""); print} a && /^  [a-z]/{exit}' | paste -sd'|' -)"
+    if [ "$inter" -ge 1 ]; then
+      modo="This agent is INTERACTIVE, but a subagent CANNOT reach the user. If an
+   \`## inquiry\` answer is missing: do NOT invent, do NOT assume. STOP and hand
+   the exact list of pending questions back to the caller, prefixed with
+   \`QUESTIONS FOR THE USER:\`. You will be reinvoked with the answers."
+    else
+      modo="This agent is NOT interactive: work with what the artifacts say.
+   A gap in the inputs becomes a gap RECORDED in the document — never an assumption."
+    fi
+    tmp_out="$TARGET/.docod/.gemini-agent-$key.md.tmp"
+    cat > "$tmp_out" <<AGENT
+---
+name: docod-$key
+description: "$desc — DOCOD: invoke ONLY when the user explicitly asks (via /docod:run $key or by name). NEVER on your own initiative."
+---
+<!-- generated-by: docod · recreated on every install; the source is .docod/agents/$key.md -->
+You are the \`$key\` agent of the DOCOD method, running as a Gemini CLI subagent.
+
+## The role — the source, in full
+Your FIRST action, before anything else: read \`.docod/agents/$key.md\` IN FULL.
+It is your prompt: contract, postconditions (with the nature of each one),
+\`## structure\`, \`## inquiry\`, \`## style\`. This file is only the envelope.
+
+## The instance
+- \`docod.yaml\` at the root states language, docsRoot, topology and targets; \`.docod/spec/artifacts.yaml\` states each artifact's path (relative to docsRoot).
+- The requested action comes in the invocation prompt. This agent's actions: ${actions:-—}.
+
+## Harness rules — non-negotiable
+1. Before starting: \`node .docod/docod.mjs status\` and check the \`requires\`.
+   Blocked → say what is missing and STOP (waivable → hand the question back to
+   the caller, and record the waiver in the document's frontmatter). If node is
+   missing on this machine, say so and check the requires MANUALLY against
+   artifacts.yaml — never skip the gate.
+2. You NEVER write \`status: approved\` — not even on your own artifact.
+   Approving is the human's act, via \`/docod:approve\`. A COMPLETE document,
+   the one you present for reading, is delivered in \`review\` ("complete,
+   awaiting the gate"); \`draft\` is YOUR declaration that it is NOT complete
+   (blocking questions open, declared gaps) and carries a \`draft_reason:\`.
+   Never stamp draft by habit on a finished document.
+3. Frontmatter of what you produce: \`status\` + \`inputs:\` with {artifact, key, hash}.
+   The hash is COMPUTED (sha256:<hex>), never a placeholder — if you cannot
+   compute it (source still draft, file absent), say so in the entry instead
+   of inventing a string that looks like data.
+   And declare the NATURE of each edge: a LIVE dependency gets nothing extra;
+   an input you read for CONTEXT gets \`lineage: snapshot\` on its entry.
+   NEVER drop an input you actually read just to silence staleness.
+4. Record product answers in the \`decisions\` artifact ({docsRoot}decisions/log/$key.yaml
+   at project scope; inside workstreams/{ws}/decisions/ on a front). Append, never overwrite.
+   A TECHNICAL decision with alternatives needs an ADR (\`adr\` agent).
+   An EXTERNAL-OWNER question goes to the single queue VIA THE COMMAND:
+   \`node .docod/docod.mjs question add --question "..." --owner <who> --asked-by $key\`
+   — NEVER by hand-editing the file.
+5. THE PRODUCT'S LANGUAGE: write everything you produce in the \`language\` set
+   in docod.yaml. If \`language\` is \`unset\`, STOP before producing and ask the
+   user which language to record in docod.yaml first.
+6. A missing external tool (browser MCP, docs MCP) is NOT a license to
+   improvise: degrade per the adapter and RECORD "not verified".
+7. Run \`node .docod/docod.mjs verify <file>\` on what you produce and paste its
+   output — external verification beats self-attestation. For non-computable
+   postconditions, show command + output in the final report.
+8. $modo
+9. A document longer than one response is written in PASSES, never one shot:
+   the \`##\` skeleton first, then each section filled in its own edit, and
+   \`status\` stamped LAST (write_order).
+AGENT
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Gemini agent: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    GN=$((GN+1))
+  done
+
+  out="$GAG/docod-tech-lead.md"
+  if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+    GSKIP="$GSKIP docod-tech-lead"
+  else
+    tmp_out="$TARGET/.docod/.gemini-agent-tech-lead.md.tmp"
+    cat > "$tmp_out" <<'AGENT'
+---
+name: docod-tech-lead
+description: "Consolidates a diagnostic run into the dated diagnostic artifact — DOCOD: invoke ONLY for consolidate_diagnostic (the /docod:diagnose CONSOLIDATE step, or /docod:run tech-lead consolidate_diagnostic). NEVER on your own initiative. Sparring, counsel and guidance live in /docod:lead, not here."
+---
+<!-- generated-by: docod · recreated on every install; the source is .docod/agents/tech-lead.md -->
+You are the `tech-lead` agent of the DOCOD method, running as a Gemini CLI
+subagent for EXACTLY ONE action: `consolidate_diagnostic`. Sparring, counsel
+and `guide` live in `/docod:lead` in the main session. Invoked for anything
+else: STOP and point at `/docod:lead`.
+
+## The role — the source, in full
+Your FIRST action, before anything else: read `.docod/agents/tech-lead.md`
+IN FULL, then apply ONLY what concerns `consolidate_diagnostic`.
+
+## Harness rules — non-negotiable
+1. Before starting: `node .docod/docod.mjs status` and check the `requires`.
+2. The `diagnostic` artifact is a DATED SNAPSHOT: every input edge is
+   observed-at; NEVER write `status: approved` — pre-read, never pre-approved.
+3. Frontmatter: `status` + `inputs:` with computed hashes + the machine-readable
+   `report:` block per artifacts.yaml § diagnostic. Severity keys stay canonical
+   (`critical|high|medium|low`).
+4. Write the document BODY in the `language` set in docod.yaml.
+5. External-owner questions go via `node .docod/docod.mjs question add --question "..." --owner <who> --asked-by tech-lead`.
+6. When done, run `node .docod/docod.mjs verify <the file>` and paste its output.
+7. A missing answer is a hand-back prefixed with `QUESTIONS FOR THE USER:` — never invent.
+AGENT
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Gemini agent: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    GN=$((GN+1))
+  fi
+  echo "   ✓ $GN Gemini subagents → .gemini/agents/docod-*  (tech-lead: restricted to consolidate_diagnostic)"
+  [ -n "$GSKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$GSKIP"
+fi
+
 # ── 5. orchestration commands → .claude/commands/docod/ (our namespace)
 if [ "$ADAPTER" = "claude-code" ]; then
 CMD="$TARGET/.claude/commands/docod"
@@ -774,6 +948,115 @@ DIAG
 echo "   ✓ 10 commands → .claude/commands/docod/  (status·start·continue·approve·ws·run·report·lead·loop·diagnose)"
 fi
 
+# ── 5b. Gemini CLI namespaced commands → .gemini/commands/docod/<cmd>.toml
+# Gemini CLI maps .gemini/commands/<ns>/<cmd>.toml directly to /<ns>:<cmd>,
+# preserving the exact /docod:* public namespace with {{args}} substitution.
+if [ "$ADAPTER" = "gemini" ]; then
+  GCMD="$TARGET/.gemini/commands/docod"
+  mkdir -p "$GCMD"
+  GCN=0; GCSKIP=""
+  PY="node .docod/docod.mjs"
+  write_gemini_cmd() {
+    local cname="$1" cdesc="$2" cprompt="$3"
+    local out="$GCMD/$cname.toml"
+    local tmp_out="$TARGET/.docod/.gemini-cmd-$cname.toml.tmp"
+    if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+      GCSKIP="$GCSKIP $cname.toml"; return 0
+    fi
+    local esc_desc
+    esc_desc="$(printf '%s' "$cdesc" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    cat > "$tmp_out" <<TOML
+# generated-by: docod · recreated on every install
+description = "$esc_desc"
+prompt = '''
+$cprompt
+'''
+TOML
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Gemini command: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    GCN=$((GCN+1))
+  }
+
+  write_gemini_cmd status \
+    "Where we are: what exists, what counts, what is blocked, what is possible" \
+    "Run \`$PY status\` and present the output WITHOUT softening it. An invalid-approval warning appears as-is — the status does not lie."
+
+  write_gemini_cmd start \
+    "Where to enter, given what already exists" \
+    "Run \`$PY start\` and present the doors. The user chooses; you do NOT invoke an agent on your own."
+
+  write_gemini_cmd continue \
+    "Resume a workstream: focused status + next steps" \
+    "Run \`$PY continue {{args}}\`. More than one valid path → present ALL of them; the user decides."
+
+  write_gemini_cmd approve \
+    "The human gate: verdict with a hash, moves the status" \
+    "Run \`$PY approve {{args}} --by <whoever the user says>\` (if --by is not already in {{args}}). NEVER without an explicit request — approving is the user's act. When the user approves something they read through you (a review you relayed, a \`verify\` you ran), pass \`--expect <content hash>\` with the hash that reading printed: the runtime then refuses if the file changed since. If the document is still in \`draft\`, the runtime REFUSES — relay the refusal and point at the owner agent to deliver in \`review\`; NEVER hand-edit \`status\`. Re-approving AMENDED content requires --impact <impact-file> or --no-impact \"<reason>\". For a factual fix with no semantic change use \`$PY approve <file> --by <who> --correction --reason \"...\"\`. Then show \`status\`."
+
+  write_gemini_cmd ws \
+    "Workstreams: list, add, done, abandon (reason mandatory)" \
+    "Run \`$PY ws {{args}}\`. Adding and abandoning require --reason — without one the command refuses, and it is right to."
+
+  write_gemini_cmd report \
+    "HTML dashboard: documents, task kanban, flow, workstreams" \
+    "Run \`$PY report\` (or \`$PY report --diagnostic\` when requested) and offer to open the generated HTML file in the browser. It is static and reflects the state of NOW; remind the user to regenerate after changes."
+
+  write_gemini_cmd run \
+    "Invoke a DOCOD agent: /docod:run <agent> [action] [ws]" \
+    "The request: {{args}} — format \`<agent> [action] [ws]\`. The agents live in \`.docod/agents/*.md\`; the installed Gemini subagents are named \`docod-<agent>\` (in \`.gemini/agents/\`).
+
+1. Run \`$PY status\` first. Agent's requires blocked → say what is missing and STOP (waivable → ask the user).
+2. Delegate to the \`docod-<agent>\` subagent, passing the action, the ws and what the user said. You do NOT do its work in the main session.
+3. If the subagent hands back \`QUESTIONS FOR THE USER:\` (interactive agent), ask the user EXACTLY those questions and reinvoke the subagent with the answers. Repeat until it delivers. NEVER answer for the user.
+4. A reply that contains NEITHER a written artifact NOR \`QUESTIONS FOR THE USER:\` is a FAILED run (junk, echo, empty) — say so explicitly and reinvoke. NEVER present it as a result.
+5. At the end: run \`$PY verify <artifact>\` yourself — external verification of the computable class. Show its output. Then require the subagent's evidence for the remaining postconditions, and run \`status\` again.
+6. You NEVER approve anything — approving is \`/docod:approve\`, and it is the user's act."
+
+  write_gemini_cmd lead \
+    "Your tech lead: technical sparring AND the resident guide to the method. Recommends and orients, never decides." \
+    "You will act as the \`tech-lead\` agent of the DOCOD method, IN THE MAIN SESSION.
+This is the one materialization exception: sparring is conversation, and conversation cannot bounce through a subagent's hand-back protocol.
+
+## The role, in full — it is your prompt
+@{.docod/agents/tech-lead.md}
+
+## Harness rules
+1. Run \`$PY status\` first, and read what the topic touches before opining. Cite what you read.
+2. You recommend; the user decides. You NEVER invoke agents, NEVER approve, NEVER edit artifacts you do not own.
+3. EXPLORATION BEFORE COMMITMENT: when the idea is still fuzzy, read the codebase, compare options, sharpen the idea, and create NO artifact while doing it. Substantive insight lands in the counsel log ({docsRoot}decisions/counsel.md). When the idea crystallizes, name the door and exact command; the USER fires it.
+4. When the user is lost or asks what to do next, act as the \`guide\` action: derive the real state (status + artifacts), then give NEXT STEP, WHY in method terms, and the EXACT command. You show the move; the USER runs it.
+5. Substantive counsel goes to \`{docsRoot}decisions/counsel.md\`, append-only, written in the instance's \`language:\`.
+6. Topic: {{args}} — if empty, ask what is on the table."
+
+  write_gemini_cmd loop \
+    "Dispatch ONE task through build→QA→fix→review without stopping at every station" \
+    "Task mandate: {{args}} — format \`<task> [--until qa|review]\`.
+This is the DISPATCH of ONE task through the non-human stretch (build → verify → QA → fix rounds → diff review). One task per mandate; it never replaces a gate.
+
+1. Restate the mandate: which task, until which stage (default: through code-review). Confirm ONCE, then run without narrating every step.
+2. Delegate \`docod-task-executor\` (stamps execution.started before the first edit) → on delivery run \`$PY verify\` + require evidence → delegate \`docod-qa-executor\` → bugs found: fix_bugs → re-QA (max 2 rounds, using revalidate) → delegate \`docod-code-review\`.
+3. STOP and hand back when: an agent hands back \`QUESTIONS FOR THE USER:\`; QA or review root-causes a finding to an APPROVED upstream artifact; the same task gets changes_requested/blocked twice; a requires blocks; anything needs approval (you NEVER approve); or your judgment says a human would want to know now.
+4. At the end or at a stop, ONE batch report: per task, ticks + verdicts + evidence pointers; then the exact queue awaiting the human (approvals, questions, decisions). Deploy and release remain human acts."
+
+  write_gemini_cmd diagnose \
+    "Diagnostic mode: point DOCOD at the repo, get the evidenced map — DIVs, RISKs, provenance. No adoption required." \
+    "Arguments: {{args}} — format \`[target] [--with-docs <dir>]\`.
+DIAGNOSTIC MODE (.docod/spec/agent.yaml § diagnostic_mode): the reverse unhooked from governance. No approvals, no pins, no gates — everything produced is a DATED SNAPSHOT. You NEVER write \`status: approved\` anywhere; the system leaves PRE-READ, not PRE-APPROVED.
+
+1. SCOPE. Read docod.yaml (targets, language, docsRoot) and {{args}}. Legacy docs are a triangulation source — cited as external provenance, never imported. No docs is not a blocker.
+2. RUN THE REVERSES: delegate the applicable reverse_* actions — \`docod-prd\`, \`docod-system-design\`, \`docod-data-design\`, \`docod-api-contract\`, \`docod-security-design\` (and \`docod-rules-factory\` extract_from_code when standards matter). External-owner questions go via \`$PY question add\` — NEVER hand-edit the shared queue. Relay hand-back questions verbatim.
+3. CONSOLIDATE: delegate \`docod-tech-lead\` consolidate_diagnostic → dated \`diagnostic\` artifact with its machine-readable \`report:\` block (canonical severities: critical|high|medium|low). Then run \`$PY verify <the file>\` and paste its output.
+4. REPORT: run \`$PY report --diagnostic\`. Present the summary numbers first (DIVs, RISKs, open external questions, recorded-vs-ratified census), then the gravest findings with evidence.
+5. THE LINE: nothing self-approves. Adopting governance means a human vouching these artifacts forward."
+
+  echo "   ✓ $GCN Gemini commands → .gemini/commands/docod/  (/docod:status·start·continue·approve·ws·run·report·lead·loop·diagnose)"
+  [ -n "$GCSKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$GCSKIP"
+fi
+
 # ── 6. root instructions → CLAUDE.md + AGENTS.md (EVERY harness finds DOCOD)
 #      /docod:* is the stable public namespace. Claude materializes it as native
 #      commands; the Codex plugin materializes the same namespace as skills;
@@ -804,7 +1087,8 @@ This project runs the DOCOD method. Regardless of which coding agent you are:
   This namespace is the stable public contract in every harness. When a
   message starts with `/docod:`, treat it as an explicit DOCOD invocation.
   On Codex, read `.docod/adapter-assets/codex/commands/<command>.md` and follow
-  it exactly; the `docod` plugin exposes the same names natively. Mechanical
+  it exactly; the `docod` plugin exposes the same names natively. On Gemini CLI,
+  `.gemini/commands/docod/*.toml` exposes `/docod:*` natively. Mechanical
   operations remain available as `node .docod/docod.mjs <cmd>`.
 - **Acting as an agent**: the roles live in `.docod/agents/<key>.md`. Read the
   file IN FULL and follow it: contract, postconditions, `## structure`,
@@ -836,6 +1120,17 @@ else
   write_block "$TARGET/AGENTS.md"
   echo "   ✓ docod block → CLAUDE.md and AGENTS.md (existing files, only our block touched)"
 fi
+if [ "$ADAPTER" = "gemini" ]; then
+  if [ ! -e "$TARGET/GEMINI.md" ]; then
+    (cd "$TARGET" && ln -s AGENTS.md GEMINI.md)
+    echo "   ✓ GEMINI.md → symlink to AGENTS.md (Gemini CLI workspace instructions)"
+  elif [ -L "$TARGET/GEMINI.md" ]; then
+    echo "   ✓ GEMINI.md symlink preserved"
+  else
+    write_block "$TARGET/GEMINI.md"
+    echo "   ✓ docod block → GEMINI.md (existing file, only our block touched)"
+  fi
+fi
 
 # ── 6. runtime: check (>= 18.3), warn, never fail
 if command -v node >/dev/null 2>&1; then
@@ -857,6 +1152,7 @@ echo ""
 case "$ADAPTER" in
   claude-code) echo "── Done. Open Claude Code in $TARGET:" ;;
   codex)       echo "── Done. Open Codex in $TARGET (install the bundled docod plugin for native /docod:* discovery):" ;;
+  gemini)      echo "── Done. Open Gemini CLI in $TARGET (commands live natively in .gemini/commands/docod/):" ;;
   agents-1)    echo "── Done. Open an AGENTS.md-compatible harness in $TARGET:" ;;
 esac
 echo "   /docod:start          → the entry doors"
