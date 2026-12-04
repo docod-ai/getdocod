@@ -737,6 +737,13 @@ migration:
         13 normalized craft skills, and `rules/AGENTS.md` plus root
         `AGENTS.md`/`GEMINI.md`. Validated by `validate-layers.py` and
         `tests/install-adapters.sh`.
+        1.32.1: the command and craft skills moved to `.agents/skills/docod-*/SKILL.md`
+        (Antigravity did not surface plugin-nested skills in the `/` menu); the
+        plugin keeps `plugin.json`, the 28 subagents and `rules/AGENTS.md`;
+        reinstalling over 1.32.0 removes the generated plugin-nested skills.
+        Antigravity no longer creates `GEMINI.md`; leaving `adapter: gemini`
+        retires the `GEMINI.md → AGENTS.md` link only when generated Gemini
+        surfaces were retired in the same run, never a user-made link.
 
     - id: runtime-modularization-w3
       was: minor

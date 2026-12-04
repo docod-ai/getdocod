@@ -48,41 +48,40 @@ promote:
     - { artifact: system-design,      to: ".agents/rules/architecture.md" }
     - { artifact: cicd-guidelines,    to: ".agents/rules/cicd.md" }
   skills:
-    root: ".agents/plugins/docod/skills/"
+    root: ".agents/skills/"
     from: ".agents/docod/skills/"
     mode: generate
 
 invoke:
   mode: subagent
   agentsRoot: ".agents/plugins/docod/agents/"
-  commandsRoot: ".agents/plugins/docod/skills/"
-  skillsRoot: ".agents/plugins/docod/skills/"
+  commandsRoot: ".agents/skills/"
+  skillsRoot: ".agents/skills/"
   sync: "install.sh <project root> --adapter antigravity — pure bash, zero dependencies; idempotent and merge-safe"
   commands:
     namespace: "/docod-"
-    native: "workspace plugin skills in .agents/plugins/docod/skills/docod-<cmd>/SKILL.md (appear in the / slash menu when typing /docod)"
-    repository_fallback: "AGENTS.md / GEMINI.md literal /docod:* namespace"
+    native: "workspace skills in .agents/skills/docod-<cmd>/SKILL.md (automatically converted to /docod-<cmd> slash commands in Antigravity IDE, App and CLI)"
+    repository_fallback: "AGENTS.md literal /docod:* namespace"
   materialization: |
-    A self-contained workspace plugin in .agents/plugins/docod/ with plugin.json,
-    agents/, skills/, and rules/AGENTS.md:
+    Combines Antigravity's two workspace discovery surfaces cleanly without duplication:
 
-    - 28 native subagents in .agents/plugins/docod/agents/docod-<key>.md with
-      frontmatter declaring name, description, subagent: true, mainAgent: false,
-      and explicit Antigravity tools ([read_file, edit_file, write_file,
-      run_command, manage_task, search_web]) so subagents are never demoted to
-      a read-only default. Each file is a thin envelope whose first instruction
-      is to read .docod/agents/<key>.md in full; docod-tech-lead is restricted
-      to consolidate_diagnostic while sparring, counsel and guide stay in the
-      main session via /docod-lead.
-    - 10 orchestration command skills in .agents/plugins/docod/skills/docod-<cmd>/SKILL.md
+    - 10 orchestration command skills in .agents/skills/docod-<cmd>/SKILL.md
       (status, start, continue, approve, ws, run, report, lead, loop, diagnose),
-      with frontmatter `name` matching the directory name so typing `/docod` in
-      Antigravity surfaces all ten commands directly in the slash menu.
-    - 13 method craft skills in .agents/plugins/docod/skills/docod-<skill>/SKILL.md,
+      with frontmatter `name` matching the directory name so Antigravity IDE,
+      App and CLI automatically expose `/docod-*` in the `/` slash menu.
+    - 13 method craft skills in .agents/skills/docod-<skill>/SKILL.md,
       normalized from .agents/docod/skills/<skill>/SKILL.md so frontmatter `name`
       matches the directory name required by Antigravity's skill loader.
-    - Plugin rules in .agents/plugins/docod/rules/AGENTS.md plus root AGENTS.md /
-      GEMINI.md discovery blocks.
+    - A workspace plugin in .agents/plugins/docod/ (plugin.json + agents/ +
+      rules/AGENTS.md) providing the 28 native subagents in
+      .agents/plugins/docod/agents/docod-<key>.md with frontmatter declaring
+      name, description, subagent: true, mainAgent: false, and explicit
+      Antigravity tools ([read_file, edit_file, write_file, run_command,
+      manage_task, search_web]) so subagents are never demoted to a read-only
+      default. Each file is a thin envelope whose first instruction is to read
+      .docod/agents/<key>.md in full; docod-tech-lead is restricted to
+      consolidate_diagnostic while sparring, counsel and guide stay in the
+      main session via /docod-lead.
 
     Every generated file carries `generated-by: docod`. A user-owned plugin or
     file without the marker is warned-and-skipped, never overwritten.
@@ -139,7 +138,7 @@ coercion:
       floor: "this point IS the vendor-neutral floor"
     config_regression:
       need: "agent-configuration changes run the evals suite (artifacts.yaml § evals, 1.17.0)"
-      mechanism: "a CI job on any change to AGENTS.md, GEMINI.md, .agents/plugins/docod/ or {docsRoot}standards/: run the suite non-interactively and gate on the qa-executor's recorded pass rate"
+      mechanism: "a CI job on any change to AGENTS.md, .agents/skills/, .agents/plugins/docod/ or {docsRoot}standards/: run the suite non-interactively and gate on the qa-executor's recorded pass rate"
       floor: "CI is the floor"
 
 conformance:

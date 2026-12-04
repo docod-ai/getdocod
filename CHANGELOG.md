@@ -5,6 +5,32 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.32.1] — 2026-12-04
+
+Antigravity adapter fix — 1.32.0 put the `/docod-*` command skills and the
+craft skills inside the workspace plugin, where Antigravity did not surface
+them in the `/` menu; and it created a `GEMINI.md` the Antigravity profile does
+not use:
+
+- **Skills move to `.agents/skills/`**: the 10 `/docod-*` command skills and
+  the 13 normalized craft skills are now workspace skills in
+  `.agents/skills/docod-*/SKILL.md` (frontmatter `name` matching the folder),
+  which Antigravity IDE, App and CLI expose in the `/` menu. The workspace
+  plugin in `.agents/plugins/docod/` keeps `plugin.json`, the 28 subagents and
+  `rules/AGENTS.md`. Reinstalling over 1.32.0 removes the DOCOD-generated
+  skills left under `.agents/plugins/docod/skills/`; user-owned ones stay.
+- **No `GEMINI.md` for Antigravity**: only the `gemini` adapter creates it.
+  When a project leaves `adapter: gemini`, the `GEMINI.md → AGENTS.md` link is
+  retired only if DOCOD-generated Gemini surfaces were found and retired in the
+  same run — a link the user created is never touched. A link left by a 1.32.0
+  Antigravity install stays (harmless; delete it by hand if unwanted).
+- **Tests**: `tests/install-adapters.sh` covers the new layout, `GEMINI.md`
+  retirement after leaving `gemini`, and a user-made `GEMINI.md` link that a
+  reinstall must keep.
+
+specVersion → 1.32.1 in lockstep (5 spec files + install.sh + both plugin.json),
+and the version in the generated Antigravity `plugin.json`.
+
 ## [1.32.0] — 2026-12-04
 
 Native Google Antigravity adapter — the fifth harness profile, keeping

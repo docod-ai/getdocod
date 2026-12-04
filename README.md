@@ -998,12 +998,12 @@ Gemini CLI is a fully materialized adapter as of 1.30.0. It provides:
 
 ### Google Antigravity
 
-Google Antigravity is a fully materialized adapter as of 1.32.0. It packages the workspace surface as a native Antigravity plugin in `.agents/plugins/docod/`:
+Google Antigravity is a fully materialized adapter as of 1.32.0. It combines workspace skills with a workspace plugin:
 
-- native slash commands in `.agents/plugins/docod/skills/docod-<cmd>/SKILL.md` (typing `/docod` surfaces `/docod-status`, `/docod-start`, `/docod-continue`, `/docod-approve`, `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`, `/docod-diagnose` directly in the `/` menu);
+- native slash commands in `.agents/skills/docod-<cmd>/SKILL.md` (typing `/docod` surfaces `/docod-status`, `/docod-start`, `/docod-continue`, `/docod-approve`, `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`, `/docod-diagnose` directly in the `/` menu of Antigravity IDE, App and CLI);
+- 13 normalized method craft skills in `.agents/skills/docod-*/SKILL.md`;
 - 28 native subagents in `.agents/plugins/docod/agents/docod-*.md` with `subagent: true`, `mainAgent: false`, and explicit Antigravity tool grants (thin envelopes reading `.docod/agents/<key>.md`, with `docod-tech-lead` restricted to `consolidate_diagnostic`);
-- 13 normalized method craft skills in `.agents/plugins/docod/skills/docod-*/SKILL.md`;
-- always-on plugin rules in `.agents/plugins/docod/rules/AGENTS.md` plus root `AGENTS.md` / `GEMINI.md`;
+- always-on plugin rules in `.agents/plugins/docod/rules/AGENTS.md` plus root `AGENTS.md`;
 - explicit hand-back questions, parent-session `verify`, and honest degradation when optional tooling is unavailable.
 
 The command vocabulary does not change between harnesses. `/docod:start` in
@@ -1150,7 +1150,7 @@ Gemini CLI native `/docod:*` custom commands when `adapter: gemini`.
 Gemini CLI workspace skill links when `adapter: gemini`.
 
 .agents/plugins/docod/
-Google Antigravity workspace plugin (`plugin.json`, 28 subagents, 10 `/docod-*` command skills, 13 craft skills, `rules/AGENTS.md`) when `adapter: antigravity`.
+Google Antigravity workspace plugin (`plugin.json`, 28 subagents, `rules/AGENTS.md`) when `adapter: antigravity`, paired with `.agents/skills/docod-*` for `/docod-*` slash commands and craft skills.
 
 CLAUDE.md
 A namespaced DOCOD discovery block.
@@ -1159,7 +1159,7 @@ AGENTS.md
 Created as a link when appropriate, allowing compatible harnesses to discover the method.
 
 GEMINI.md
-Created as a link (or updated in place with only our marked block) when `adapter: gemini` or `adapter: antigravity`.
+Created as a link (or updated in place with only our marked block) when `adapter: gemini`.
 ```
 
 Everything DOCOD owns is namespaced.

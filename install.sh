@@ -31,8 +31,9 @@
 #                                        (/docod:* via directory namespace).
 #   <project>/.gemini/skills/docod-*   ← Gemini CLI workspace skill links.
 #   <project>/.agents/plugins/docod/   ← Google Antigravity workspace plugin
-#                                        (plugin.json + 28 subagents + 10 slash
-#                                        command skills + 13 craft skills + rules).
+#                                        (plugin.json + 28 subagents + rules).
+#   <project>/.agents/skills/docod-*   ← Antigravity /docod-* command skills +
+#                                        craft skills (or Codex/AGENTS symlinks).
 #
 # THE MERGE RULE, one line: everything of ours lives namespaced (docod), and
 # what is not ours we never touch — not even to "help".
@@ -163,7 +164,7 @@ echo "   ✓ bundle → .docod/"
 # ── 2. the instance (the user's; never overwrite)
 if [ ! -f "$TARGET/docod.yaml" ]; then
   cat > "$TARGET/docod.yaml" <<YAML
-specVersion: "1.32.0"
+specVersion: "1.32.1"
 
 # DOCOD INSTANCE — layer 4. This file is YOURS: the installer never overwrites
 # it. Adjust topology and targets to the shape of your repo.
@@ -265,16 +266,17 @@ if [ "$ADAPTER" != "codex" ]; then
   fi
 fi
 if [ "$ADAPTER" != "gemini" ]; then
+  GEMINI_OWNED=0
   if [ -d "$TARGET/.gemini/agents" ]; then
     for old in "$TARGET/.gemini/agents"/docod-*.md; do
       [ -f "$old" ] || continue
-      grep -q 'generated-by: docod' "$old" && rm "$old"
+      if grep -q 'generated-by: docod' "$old"; then rm "$old"; GEMINI_OWNED=1; fi
     done
   fi
   if [ -d "$TARGET/.gemini/commands/docod" ]; then
     for old in "$TARGET/.gemini/commands/docod"/*.toml; do
       [ -f "$old" ] || continue
-      grep -q 'generated-by: docod' "$old" && rm "$old"
+      if grep -q 'generated-by: docod' "$old"; then rm "$old"; GEMINI_OWNED=1; fi
     done
     rmdir "$TARGET/.gemini/commands/docod" 2>/dev/null || true
   fi
@@ -282,41 +284,55 @@ if [ "$ADAPTER" != "gemini" ]; then
     for old in "$TARGET/.gemini/skills"/docod-*; do
       [ -L "$old" ] || continue
       case "$(readlink "$old")" in
-        ../../.agents/docod/skills/*) rm "$old" ;;
+        ../../.agents/docod/skills/*) rm "$old"; GEMINI_OWNED=1 ;;
       esac
     done
   fi
+  if [ "$GEMINI_OWNED" -eq 1 ] && [ -L "$TARGET/GEMINI.md" ] && [ "$(readlink "$TARGET/GEMINI.md")" = "AGENTS.md" ]; then
+    rm "$TARGET/GEMINI.md"
+  fi
 fi
-if [ "$ADAPTER" != "antigravity" ] && [ -d "$TARGET/.agents/plugins/docod" ]; then
-  AGY_DIR="$TARGET/.agents/plugins/docod"
-  AGY_OWNED=0
-  if [ -f "$AGY_DIR/rules/AGENTS.md" ] && grep -q 'generated-by: docod' "$AGY_DIR/rules/AGENTS.md"; then
-    AGY_OWNED=1
-    rm "$AGY_DIR/rules/AGENTS.md"
-    rmdir "$AGY_DIR/rules" 2>/dev/null || true
+if [ "$ADAPTER" != "antigravity" ]; then
+  if [ -d "$TARGET/.agents/plugins/docod" ]; then
+    AGY_DIR="$TARGET/.agents/plugins/docod"
+    AGY_OWNED=0
+    if [ -f "$AGY_DIR/rules/AGENTS.md" ] && grep -q 'generated-by: docod' "$AGY_DIR/rules/AGENTS.md"; then
+      AGY_OWNED=1
+      rm "$AGY_DIR/rules/AGENTS.md"
+      rmdir "$AGY_DIR/rules" 2>/dev/null || true
+    fi
+    if [ -d "$AGY_DIR/agents" ]; then
+      for old in "$AGY_DIR/agents"/docod-*.md; do
+        [ -f "$old" ] || continue
+        if grep -q 'generated-by: docod' "$old"; then rm "$old"; AGY_OWNED=1; fi
+      done
+      rmdir "$AGY_DIR/agents" 2>/dev/null || true
+    fi
+    if [ -d "$AGY_DIR/skills" ]; then
+      for old in "$AGY_DIR/skills"/docod-*/SKILL.md; do
+        [ -f "$old" ] || continue
+        if grep -q 'generated-by: docod' "$old"; then
+          rm "$old"
+          rmdir "$(dirname "$old")" 2>/dev/null || true
+          AGY_OWNED=1
+        fi
+      done
+      rmdir "$AGY_DIR/skills" 2>/dev/null || true
+    fi
+    if [ "$AGY_OWNED" -eq 1 ] && [ -f "$AGY_DIR/plugin.json" ]; then
+      rm "$AGY_DIR/plugin.json"
+    fi
+    rmdir "$AGY_DIR" 2>/dev/null || true
   fi
-  if [ -d "$AGY_DIR/agents" ]; then
-    for old in "$AGY_DIR/agents"/docod-*.md; do
-      [ -f "$old" ] || continue
-      if grep -q 'generated-by: docod' "$old"; then rm "$old"; AGY_OWNED=1; fi
-    done
-    rmdir "$AGY_DIR/agents" 2>/dev/null || true
-  fi
-  if [ -d "$AGY_DIR/skills" ]; then
-    for old in "$AGY_DIR/skills"/docod-*/SKILL.md; do
-      [ -f "$old" ] || continue
+  if [ -d "$TARGET/.agents/skills" ]; then
+    for old in "$TARGET/.agents/skills"/docod-*/SKILL.md; do
+      [ ! -L "$(dirname "$old")" ] && [ -f "$old" ] || continue
       if grep -q 'generated-by: docod' "$old"; then
         rm "$old"
         rmdir "$(dirname "$old")" 2>/dev/null || true
-        AGY_OWNED=1
       fi
     done
-    rmdir "$AGY_DIR/skills" 2>/dev/null || true
   fi
-  if [ "$AGY_OWNED" -eq 1 ] && [ -f "$AGY_DIR/plugin.json" ]; then
-    rm "$AGY_DIR/plugin.json"
-  fi
-  rmdir "$AGY_DIR" 2>/dev/null || true
 fi
 if { [ "$ADAPTER" = "claude-code" ] || [ "$ADAPTER" = "gemini" ] || [ "$ADAPTER" = "antigravity" ]; } && [ -d "$TARGET/.agents/skills" ]; then
   for old in "$TARGET/.agents/skills"/docod-*; do
@@ -420,7 +436,19 @@ elif [ "$ADAPTER" = "gemini" ]; then
   echo "   ✓ skills → .agents/docod/skills/ · $LINKED Gemini discovery links"
 elif [ "$ADAPTER" = "antigravity" ]; then
   AGY_PLUGIN="$TARGET/.agents/plugins/docod"
-  mkdir -p "$AGY_PLUGIN/skills" "$AGY_PLUGIN/agents" "$AGY_PLUGIN/rules"
+  AGY_SKILLS="$TARGET/.agents/skills"
+  mkdir -p "$AGY_PLUGIN/agents" "$AGY_PLUGIN/rules" "$AGY_SKILLS"
+  # Clean any legacy plugin-nested DOCOD skills so nothing duplicates .agents/skills/
+  if [ -d "$AGY_PLUGIN/skills" ]; then
+    for old in "$AGY_PLUGIN/skills"/docod-*/SKILL.md; do
+      [ -f "$old" ] || continue
+      if grep -q 'generated-by: docod' "$old"; then
+        rm "$old"
+        rmdir "$(dirname "$old")" 2>/dev/null || true
+      fi
+    done
+    rmdir "$AGY_PLUGIN/skills" 2>/dev/null || true
+  fi
   AGY_USER_PLUGIN=0
   if [ -f "$AGY_PLUGIN/plugin.json" ] && { [ ! -f "$AGY_PLUGIN/rules/AGENTS.md" ] || ! grep -q 'generated-by: docod' "$AGY_PLUGIN/rules/AGENTS.md"; }; then
     AGY_USER_PLUGIN=1
@@ -431,8 +459,8 @@ elif [ "$ADAPTER" = "antigravity" ]; then
 {
   "name": "docod",
   "displayName": "DOCOD",
-  "version": "1.32.0",
-  "description": "Executable governance for AI-native software engineering: slash commands, 28 specialized subagents, and method craft skills."
+  "version": "1.32.1",
+  "description": "Executable governance for AI-native software engineering: 28 specialized subagents and always-on workspace rules."
 }
 JSON
     if ! docod_validate_utf8 "$tmp_out"; then
@@ -453,7 +481,7 @@ JSON
 This repository runs the DOCOD method.
 
 - **State**: run `node .docod/docod.mjs status` before acting. It shows what exists, what is valid, what is blocked (and why), and what is possible now.
-- **Slash commands**: use `/docod-start`, `/docod-status`, `/docod-continue`, `/docod-approve`, `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`, `/docod-diagnose` (or literal `/docod:*`).
+- **Slash commands**: in Antigravity, the native slash menu uses a hyphen — ALWAYS write and suggest `/docod-start`, `/docod-status`, `/docod-continue`, `/docod-approve`, `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`, `/docod-diagnose` in your replies (translate any `/docod:*` example from `.docod/CONDUCTOR.md` or root `AGENTS.md` to `/docod-*` when addressing the user).
 - **Subagents**: delegate producer work to the matching `docod-<key>` subagent via `invoke_subagent`; never produce or review inline when an owning agent exists.
 - **Conductor**: read `.docod/CONDUCTOR.md` in full and hold it for the session.
 - **Non-negotiable**: never write `status: approved` (approving is the human's act); deliver complete artifacts in `review`, incomplete ones in `draft` with `draft_reason`; record computed hashes only; run `node .docod/docod.mjs verify <file>` and show its output.
@@ -469,7 +497,7 @@ AGYRULES
     k="$(basename "$d")"
     src="$d/SKILL.md"
     [ -f "$src" ] || continue
-    sdir="$AGY_PLUGIN/skills/docod-$k"
+    sdir="$AGY_SKILLS/docod-$k"
     out="$sdir/SKILL.md"
     if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
       SKIPPED="$SKIPPED docod-$k"; continue
@@ -496,7 +524,7 @@ AGYRULES
     mv "$tmp_out" "$out"
     LINKED=$((LINKED+1))
   done
-  echo "   ✓ skills → .agents/docod/skills/ · $LINKED Antigravity plugin craft skills (.agents/plugins/docod/skills/)"
+  echo "   ✓ skills → .agents/docod/skills/ · $LINKED Antigravity workspace craft skills (.agents/skills/)"
 else
   mkdir -p "$TARGET/.agents/skills"
   for d in "$TARGET/.agents/docod/skills"/*/; do
@@ -1176,7 +1204,7 @@ fi
 #   - skills/<name>/SKILL.md where frontmatter name matches directory name (exposed in `/` menu)
 if [ "$ADAPTER" = "antigravity" ]; then
   AAG="$TARGET/.agents/plugins/docod/agents"
-  ASKS="$TARGET/.agents/plugins/docod/skills"
+  ASKS="$TARGET/.agents/skills"
   mkdir -p "$AAG" "$ASKS"
   AN=0; AASKIP=""
   for f in "$TARGET/.docod/agents"/*.md; do
@@ -1205,7 +1233,7 @@ if [ "$ADAPTER" = "antigravity" ]; then
     cat > "$tmp_out" <<AGENT
 ---
 name: docod-$key
-description: "$desc — DOCOD: invoke ONLY when the user explicitly asks (via /docod-run $key or /docod:run $key). NEVER on your own initiative."
+description: "$desc — DOCOD: invoke ONLY when the user explicitly asks (via /docod-run $key). NEVER on your own initiative."
 subagent: true
 mainAgent: false
 tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
@@ -1419,7 +1447,7 @@ DIAGNOSTIC MODE (\`.docod/spec/agent.yaml\` § \`diagnostic_mode\`): the reverse
 4. REPORT: run \`$PY report --diagnostic\`. Present the summary numbers first (DIVs, RISKs, open external questions, recorded-vs-ratified census), then the gravest findings with evidence.
 5. THE LINE: nothing self-approves. Adopting governance means a human vouching these artifacts forward."
 
-  echo "   ✓ $ACN Antigravity command skills → .agents/plugins/docod/skills/  (/docod-status·start·continue·approve·ws·run·report·lead·loop·diagnose)"
+  echo "   ✓ $ACN Antigravity command skills → .agents/skills/  (/docod-status·start·continue·approve·ws·run·report·lead·loop·diagnose)"
   [ -n "$ACSKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$ACSKIP"
 fi
 
@@ -1455,8 +1483,9 @@ This project runs the DOCOD method. Regardless of which coding agent you are:
   On Codex, read `.docod/adapter-assets/codex/commands/<command>.md` and follow
   it exactly; the `docod` plugin exposes the same names natively. On Gemini CLI,
   `.gemini/commands/docod/*.toml` exposes `/docod:*` natively. On Antigravity,
-  the workspace plugin in `.agents/plugins/docod/` exposes `/docod-<command>`
-  skills natively in the `/` menu. Mechanical operations remain available as
+  workspace skills in `.agents/skills/docod-<command>/SKILL.md` expose
+  `/docod-<command>` natively in the `/` menu, paired with the workspace plugin
+  in `.agents/plugins/docod/`. Mechanical operations remain available as
   `node .docod/docod.mjs <cmd>`.
 - **Acting as an agent**: the roles live in `.docod/agents/<key>.md`. Read the
   file IN FULL and follow it: contract, postconditions, `## structure`,
@@ -1488,10 +1517,10 @@ else
   write_block "$TARGET/AGENTS.md"
   echo "   ✓ docod block → CLAUDE.md and AGENTS.md (existing files, only our block touched)"
 fi
-if [ "$ADAPTER" = "gemini" ] || [ "$ADAPTER" = "antigravity" ]; then
+if [ "$ADAPTER" = "gemini" ]; then
   if [ ! -e "$TARGET/GEMINI.md" ]; then
     (cd "$TARGET" && ln -s AGENTS.md GEMINI.md)
-    echo "   ✓ GEMINI.md → symlink to AGENTS.md (workspace instructions)"
+    echo "   ✓ GEMINI.md → symlink to AGENTS.md (Gemini CLI workspace instructions)"
   elif [ -L "$TARGET/GEMINI.md" ]; then
     echo "   ✓ GEMINI.md symlink preserved"
   else
@@ -1521,7 +1550,7 @@ case "$ADAPTER" in
   claude-code) echo "── Done. Open Claude Code in $TARGET:" ;;
   codex)       echo "── Done. Open Codex in $TARGET (install the bundled docod plugin for native /docod:* discovery):" ;;
   gemini)      echo "── Done. Open Gemini CLI in $TARGET (commands live natively in .gemini/commands/docod/):" ;;
-  antigravity) echo "── Done. Open Google Antigravity in $TARGET (workspace plugin in .agents/plugins/docod/ exposes /docod-* in the / menu):" ;;
+  antigravity) echo "── Done. Open Google Antigravity in $TARGET (workspace skills in .agents/skills/ expose /docod-* in the / menu):" ;;
   agents-1)    echo "── Done. Open an AGENTS.md-compatible harness in $TARGET:" ;;
 esac
 if [ "$ADAPTER" = "antigravity" ]; then
