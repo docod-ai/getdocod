@@ -37,7 +37,10 @@ for f in sorted(glob.glob(os.path.join(root, "agents", "*.md"))):
 runtime = set(re.findall(r'case "([a-z-]+)":', open(os.path.join(root, "docod.mjs")).read()))
 
 # ws subcommands, from the runtime
-ws_subs = set(re.findall(r'sub === "([a-z]+)"', open(os.path.join(root, "docod.mjs")).read()))
+ws_src = os.path.join(root, "runtime", "ws.mjs")
+if not os.path.exists(ws_src):
+    ws_src = os.path.join(root, "docod.mjs")
+ws_subs = set(re.findall(r'sub === "([a-z]+)"', open(ws_src).read()))
 
 # slash surface: runtime-backed user commands + generated command files + plugin
 install = open(os.path.join(root, "install.sh")).read()

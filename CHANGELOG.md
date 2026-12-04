@@ -5,6 +5,37 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.31.1] — 2026-12-04
+
+Wave 2 runtime modularization — extracting the nine independent command
+handlers out of `docod.mjs` into `runtime/*.mjs` (each depending strictly on
+Wave 1 leaf modules, with zero cross-command imports, zero behavioral changes,
+and full re-export parity):
+
+- **`runtime/status.mjs`**: `cmdStatus`, `cmdStart`.
+- **`runtime/where.mjs`**: `cmdWhere`.
+- **`runtime/approve.mjs`**: `cmdApprove`.
+- **`runtime/ws.mjs`**: `cmdWs`.
+- **`runtime/confirm.mjs`**: `cmdConfirm`.
+- **`runtime/question.mjs`**: `eqFile`, `parseQueueOrDie`, `cmdQuestion`.
+- **`runtime/observe.mjs`**: `SEVERITIES`, `OBS_I18N`, `parseBandWhen`,
+  `loadSnapshots`, `cmdObserve`.
+- **`runtime/rebless.mjs`**: `cmdRebless`.
+- **`runtime/report.mjs`**: `cmdReport`, `cmdDiagnosticReport` (resolves
+  `report-template.html`, `diagnostic-template.html`, and `report.html`
+  against the bundle root `..`, preserving `.docod/report.html`).
+- **`docod.mjs`**: trimmed from 2,401 to 1,185 lines (retaining `cmdVerify`
+  for Wave 3, CLI dispatch, and identical re-exports of all 15 `runtime/*.mjs`
+  modules).
+- **`validate-readme.py`**: derives `ws` subcommands from `runtime/ws.mjs`
+  (with `docod.mjs` fallback), accurately reporting `ws[abandon,add,done,list]`.
+- **Tests (`tests/runtime-modules.test.mjs`)**: expanded re-export identity
+  parity to all 15 modules, added an acyclic/layer dependency-graph test, direct
+  command-module helper checks, and verified `.docod/report.html` output under
+  both `rsync` and `DOCOD_INSTALL_FORCE_TAR=1`.
+
+specVersion → 1.31.1 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.31.0] — 2026-12-04
 
 Wave 1 runtime modularization — extracting the six leaf layers out of the

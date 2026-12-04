@@ -13,23 +13,82 @@ import * as rModel from "../runtime/model.mjs";
 import * as rApproval from "../runtime/approval.mjs";
 import * as rGrammar from "../runtime/grammar.mjs";
 import * as rReadings from "../runtime/readings.mjs";
+import * as rStatus from "../runtime/status.mjs";
+import * as rWhere from "../runtime/where.mjs";
+import * as rApprove from "../runtime/approve.mjs";
+import * as rWs from "../runtime/ws.mjs";
+import * as rConfirm from "../runtime/confirm.mjs";
+import * as rQuestion from "../runtime/question.mjs";
+import * as rObserve from "../runtime/observe.mjs";
+import * as rRebless from "../runtime/rebless.mjs";
+import * as rReport from "../runtime/report.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 
-test("module parity: docod.mjs re-exports every leaf symbol identically", () => {
-  for (const [name, mod] of [
-    ["runtime/fs.mjs", rFs],
-    ["runtime/frontmatter.mjs", rFm],
-    ["runtime/model.mjs", rModel],
-    ["runtime/approval.mjs", rApproval],
-    ["runtime/grammar.mjs", rGrammar],
-    ["runtime/readings.mjs", rReadings],
-  ]) {
+const LEAF_MODULES = [
+  ["runtime/fs.mjs", rFs],
+  ["runtime/frontmatter.mjs", rFm],
+  ["runtime/model.mjs", rModel],
+  ["runtime/approval.mjs", rApproval],
+  ["runtime/grammar.mjs", rGrammar],
+  ["runtime/readings.mjs", rReadings],
+];
+
+const COMMAND_MODULES = [
+  ["runtime/status.mjs", rStatus],
+  ["runtime/where.mjs", rWhere],
+  ["runtime/approve.mjs", rApprove],
+  ["runtime/ws.mjs", rWs],
+  ["runtime/confirm.mjs", rConfirm],
+  ["runtime/question.mjs", rQuestion],
+  ["runtime/observe.mjs", rObserve],
+  ["runtime/rebless.mjs", rRebless],
+  ["runtime/report.mjs", rReport],
+];
+
+test("module parity: docod.mjs re-exports every runtime/* symbol identically", () => {
+  for (const [name, mod] of [...LEAF_MODULES, ...COMMAND_MODULES]) {
     for (const [key, val] of Object.entries(mod)) {
       assert.strictEqual(docod[key], val, `docod.mjs must re-export ${name}:${key} identically`);
     }
   }
+});
+
+test("runtime dependency graph: acyclic, no upward imports to docod.mjs, no cross-command imports", () => {
+  const leafSet = new Set(LEAF_MODULES.map(([n]) => path.basename(n)));
+  const cmdSet = new Set(COMMAND_MODULES.map(([n]) => path.basename(n)));
+  const runtimeDir = path.join(ROOT, "runtime");
+  const files = fs.readdirSync(runtimeDir).filter((f) => f.endsWith(".mjs")).sort();
+  assert.deepEqual(files, [...leafSet, ...cmdSet].sort(), "every runtime/*.mjs must be accounted for in module tests");
+
+  const graph = new Map();
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(runtimeDir, f), "utf-8");
+    const deps = [];
+    for (const m of src.matchAll(/from\s+["']([^"']+)["']/g)) {
+      const spec = m[1];
+      assert.ok(!spec.includes("docod.mjs"), `${f} must not import docod.mjs (${spec})`);
+      if (spec.startsWith("./")) {
+        const target = spec.slice(2);
+        if (cmdSet.has(f)) {
+          assert.ok(leafSet.has(target), `command module ${f} must only import leaf modules, not ${target}`);
+        }
+        deps.push(target);
+      }
+    }
+    graph.set(f, deps);
+  }
+  const state = new Map(); // 1=visiting, 2=visited
+  const visit = (node, trail) => {
+    state.set(node, 1);
+    for (const next of graph.get(node) || []) {
+      assert.notEqual(state.get(next), 1, `circular import detected: ${[...trail, next].join(" -> ")}`);
+      if (!state.has(next)) visit(next, [...trail, next]);
+    }
+    state.set(node, 2);
+  };
+  for (const f of files) if (!state.has(f)) visit(f, [f]);
 });
 
 test("runtime/fs.mjs: globq, isFileSafe, isDirSafe, atomicWriteFileSync, withQueueLock", () => {
@@ -229,7 +288,16 @@ test("runtime/readings.mjs: markPrefixes, readingMarks, confirmationsFile, readi
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("installer ships runtime/*.mjs in both rsync and tar fallback modes", () => {
+test("runtime/observe.mjs & runtime/question.mjs: helpers work directly from extracted command modules", () => {
+  assert.deepEqual(rObserve.SEVERITIES, ["critical", "high", "medium", "low"]);
+  assert.deepEqual(rObserve.parseBandWhen("over 2.5sigma"), { dir: "over", n: 2.5, sigma: true });
+  assert.equal(rObserve.parseBandWhen("bad syntax"), null);
+  assert.equal(rQuestion.eqFile("/repo", { docsRoot: "spec-docs" }), "/repo/spec-docs/decisions/external-questions.yaml");
+  assert.deepEqual(rQuestion.parseQueueOrDie("q.yaml", "- id: EQ-01\n  state: open\n", "append"), [{ id: "EQ-01", state: "open" }]);
+});
+
+test("installer ships runtime/*.mjs in both rsync and tar fallback modes and report writes to .docod/report.html", () => {
+  const expectedFiles = [...LEAF_MODULES, ...COMMAND_MODULES].map(([n]) => path.basename(n));
   for (const forceTar of ["0", "1"]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `docod-mod-inst-${forceTar}-`));
     try {
@@ -237,11 +305,15 @@ test("installer ships runtime/*.mjs in both rsync and tar fallback modes", () =>
         env: { ...process.env, DOCOD_INSTALL_FORCE_TAR: forceTar },
         stdio: "pipe",
       });
-      for (const modFile of ["fs.mjs", "frontmatter.mjs", "model.mjs", "approval.mjs", "grammar.mjs", "readings.mjs"]) {
+      for (const modFile of expectedFiles) {
         assert.ok(fs.existsSync(path.join(dir, ".docod", "runtime", modFile)), `missing .docod/runtime/${modFile} (forceTar=${forceTar})`);
       }
       const r = spawnSync(process.execPath, [".docod/docod.mjs", "status"], { cwd: dir, encoding: "utf-8" });
       assert.equal(r.status, 0, r.stderr);
+      const rep = spawnSync(process.execPath, [".docod/docod.mjs", "report"], { cwd: dir, encoding: "utf-8" });
+      assert.equal(rep.status, 0, rep.stderr);
+      assert.ok(fs.existsSync(path.join(dir, ".docod", "report.html")), "report must write .docod/report.html at bundle root");
+      assert.ok(!fs.existsSync(path.join(dir, ".docod", "runtime", "report.html")), "report must not write inside .docod/runtime/");
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });

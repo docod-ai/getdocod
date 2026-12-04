@@ -718,6 +718,26 @@ migration:
   # RESOLVED — they stay on record. A deleted blocker is a blocker that comes back.
   # ---------------------------------------------------------------------------
   resolved:
+    - id: runtime-modularization-w2
+      was: minor
+      issue: |
+        After Wave 1 extracted the six leaf layers, `docod.mjs` still held
+        2,401 lines mixing nine independent command handlers with `cmdVerify`
+        and the CLI entry point.
+      resolution: |
+        1.31.1 (Wave 2 of the four-wave runtime plan): extracted the nine
+        independent command modules under `runtime/` (`status.mjs`,
+        `where.mjs`, `approve.mjs`, `ws.mjs`, `confirm.mjs`, `question.mjs`,
+        `observe.mjs`, `rebless.mjs`, `report.mjs`), each importing strictly
+        from Wave 1 leaf modules with zero cross-command dependencies.
+        `docod.mjs` dropped from 2,401 to 1,185 lines (keeping `cmdVerify` for
+        Wave 3, CLI parsing/dispatch, and identical re-exports of every
+        symbol). `runtime/report.mjs` resolves templates and `report.html`
+        relative to the bundle root (`..`), and `validate-readme.py` now reads
+        `ws` subcommands from `runtime/ws.mjs`. Zero behavioral changes;
+        `tests/runtime-modules.test.mjs` verifies full 15-module parity,
+        acyclic layering, and `.docod/report.html` output in installed repos.
+
     - id: runtime-modularization-w1
       was: minor
       issue: |

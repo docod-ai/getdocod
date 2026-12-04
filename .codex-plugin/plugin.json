@@ -1,6 +1,6 @@
 {
   "name": "docod",
-  "version": "1.31.0",
+  "version": "1.31.1",
   "description": "Executable governance for AI-native software engineering, with the stable /docod:* command namespace.",
   "author": {
     "name": "Fabio Valencio",
