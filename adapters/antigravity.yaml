@@ -1,0 +1,153 @@
+specVersion: "1.32.0"
+
+# =============================================================================
+# LAYER 3 — ADAPTER: GOOGLE ANTIGRAVITY (AGY) · PLUGGABLE
+#
+# Google Antigravity discovers workspace customizations under .agents/ (and
+# root AGENTS.md / GEMINI.md). Packaging the DOCOD surface as a workspace
+# plugin in .agents/plugins/docod/ (plugin.json + skills/ + agents/ + rules/)
+# gives native slash-menu discovery (/docod-status, /docod-start, ...,
+# /docod-diagnose), native subagents with explicit tool grants, craft skills
+# with matching frontmatter names, and always-on workspace rules.
+# =============================================================================
+
+adapter:
+  key: antigravity
+  name: "Google Antigravity"
+  vendor: google
+  default: false
+
+capabilities:
+  web_search:  { tool: "search_web" }
+  web_fetch:   { tool: "search_web", degraded_to: "browser subagent (when live page interaction is needed)" }
+  doc_lookup:  { tool: "mcp__Context7__get-library-docs", mcp: "Context7",
+                 external: true, degraded_to: "search_web (native)",
+                 install: "Add Context7 in Antigravity MCP config (mcp_config.json)" }
+  code_search: { tool: "run_command", cmd: "rg / grep", note: "paired with read_file" }
+  code_edit:   { tool: "edit_file", note: "paired with write_file for new files" }
+  shell:       { tool: "run_command" }
+  vcs_diff:    { tool: "run_command", cmd: "git diff" }
+  vcs_history: { tool: "run_command", cmd: "git log" }
+  browser_e2e: { tool: "browser subagent",
+                 note: "Antigravity's built-in browser subagent drives Chrome DevTools; if unavailable or blocked, qa-executor marks interface verification as NOT VERIFIED — never pretends" }
+  a11y_audit:  { tool: "browser subagent",
+                 note: "Chrome DevTools accessibility audit when browser tooling is available; same honest NOT VERIFIED degradation otherwise" }
+  calculator:  { tool: "run_command", cmd: "node -e" }
+  ask_user:    { tool: "ask_question / main-session user input", runtime_defined: true,
+                 note: "subagents hand back QUESTIONS FOR THE USER: to the parent session" }
+
+promote:
+  index:
+    path: "AGENTS.md"
+    mode: generate
+    note: "Antigravity loads hierarchical workspace instructions from AGENTS.md and GEMINI.md plus plugin rules/AGENTS.md"
+  rules:
+    - { artifact: coding-standards,   to: ".agents/rules/code-standards.md" }
+    - { artifact: testing-guidelines, to: ".agents/rules/tests.md" }
+    - { artifact: security-rules,     to: ".agents/rules/security.md" }
+    - { artifact: system-design,      to: ".agents/rules/architecture.md" }
+    - { artifact: cicd-guidelines,    to: ".agents/rules/cicd.md" }
+  skills:
+    root: ".agents/plugins/docod/skills/"
+    from: ".agents/docod/skills/"
+    mode: generate
+
+invoke:
+  mode: subagent
+  agentsRoot: ".agents/plugins/docod/agents/"
+  commandsRoot: ".agents/plugins/docod/skills/"
+  skillsRoot: ".agents/plugins/docod/skills/"
+  sync: "install.sh <project root> --adapter antigravity — pure bash, zero dependencies; idempotent and merge-safe"
+  commands:
+    namespace: "/docod-"
+    native: "workspace plugin skills in .agents/plugins/docod/skills/docod-<cmd>/SKILL.md (appear in the / slash menu when typing /docod)"
+    repository_fallback: "AGENTS.md / GEMINI.md literal /docod:* namespace"
+  materialization: |
+    A self-contained workspace plugin in .agents/plugins/docod/ with plugin.json,
+    agents/, skills/, and rules/AGENTS.md:
+
+    - 28 native subagents in .agents/plugins/docod/agents/docod-<key>.md with
+      frontmatter declaring name, description, subagent: true, mainAgent: false,
+      and explicit Antigravity tools ([read_file, edit_file, write_file,
+      run_command, manage_task, search_web]) so subagents are never demoted to
+      a read-only default. Each file is a thin envelope whose first instruction
+      is to read .docod/agents/<key>.md in full; docod-tech-lead is restricted
+      to consolidate_diagnostic while sparring, counsel and guide stay in the
+      main session via /docod-lead.
+    - 10 orchestration command skills in .agents/plugins/docod/skills/docod-<cmd>/SKILL.md
+      (status, start, continue, approve, ws, run, report, lead, loop, diagnose),
+      with frontmatter `name` matching the directory name so typing `/docod` in
+      Antigravity surfaces all ten commands directly in the slash menu.
+    - 13 method craft skills in .agents/plugins/docod/skills/docod-<skill>/SKILL.md,
+      normalized from .agents/docod/skills/<skill>/SKILL.md so frontmatter `name`
+      matches the directory name required by Antigravity's skill loader.
+    - Plugin rules in .agents/plugins/docod/rules/AGENTS.md plus root AGENTS.md /
+      GEMINI.md discovery blocks.
+
+    Every generated file carries `generated-by: docod`. A user-owned plugin or
+    file without the marker is warned-and-skipped, never overwritten.
+
+enforcement:
+  deterministic:
+    mechanism: in-band-plus-external-verify
+    contract: |
+      The producing subagent runs the declared computable checks and shows
+      command plus output. The parent command session independently runs
+      `node .docod/docod.mjs verify <artifact>` before accepting delivery.
+  evidence:
+    mechanism: in-band
+    contract: |
+      Evidence is command output and file:line content, not an agent's claim.
+      A missing optional tool degrades to NOT VERIFIED and remains visible.
+  judgment:
+    mechanism: none
+    contract: |
+      Judgment remains a separate agent gate and, ultimately, a human act.
+
+# -----------------------------------------------------------------------------
+# COERCION — the regulated profile (optional; cooperation is the method)
+# Six shared points (same contract as claude-code, codex, gemini and agents-1).
+# Antigravity offers project/global sandbox and tool execution policies; the
+# vendor-neutral floor for every point remains branch protection, required
+# review, and the runtime's exit codes in CI.
+# -----------------------------------------------------------------------------
+coercion:
+  points:
+    approval_gate:
+      need: "only a human writes `approved`; agents deliver draft/review"
+      mechanism: null
+      runtime_defined: true
+      floor: "branch protection + CODEOWNERS on {docsRoot}: an approval edit reaches the trunk only through a human-reviewed PR"
+    hook_integrity:
+      need: "the gates' checks cannot be disabled locally"
+      mechanism: "Antigravity plugin hooks.json when pinned by policy, plus server-side CI verification"
+      runtime_defined: true
+      floor: "CI re-runs verify and the validators server-side; a locally skipped check fails the required status anyway"
+    supply_chain:
+      need: "skills, plugins and MCP servers come from an approved source only"
+      mechanism: "workspace plugin manifest (.agents/plugins/docod/plugin.json) and Antigravity plugin enablement controls"
+      runtime_defined: true
+      floor: "harness config under version control and review; drift is caught by diff, not prevented"
+    sandbox_egress:
+      need: "network allowlist and credential isolation BELOW the tool layer"
+      mechanism: "Antigravity terminal sandbox, internet access policy, and per-project permission grants"
+      runtime_defined: true
+      floor: "none below the OS. Declared: without a pinned sandbox this point is cooperation only"
+    merge_gate:
+      need: "nothing integrates without verify and the owed reviews"
+      mechanism: "branch protection with required checks running `node .docod/docod.mjs verify` on governed artifacts"
+      floor: "this point IS the vendor-neutral floor"
+    config_regression:
+      need: "agent-configuration changes run the evals suite (artifacts.yaml § evals, 1.17.0)"
+      mechanism: "a CI job on any change to AGENTS.md, GEMINI.md, .agents/plugins/docod/ or {docsRoot}standards/: run the suite non-interactively and gate on the qa-executor's recorded pass rate"
+      floor: "CI is the floor"
+
+conformance:
+  supports_all_capabilities: conditional
+  degraded: [doc_lookup, web_fetch]
+  unavailable_without_external_tooling: []
+  enforcement:
+    deterministic: "producer evidence plus parent-run external verify"
+    evidence: "full when capability exists; explicit NOT VERIFIED otherwise"
+    judgment: "n/a by definition"
+  interactive: "main-session questions (ask_question / chat); subagents use the QUESTIONS FOR THE USER: hand-back protocol"

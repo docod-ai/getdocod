@@ -154,6 +154,74 @@ grep -q '^user-owned agent$' "$GEMINI/.gemini/agents/docod-frd.md" || fail "adap
 grep -q '^# user-owned command$' "$GEMINI/.gemini/commands/docod/status.toml" || fail "adapter switch removed user-owned Gemini command"
 assert_count "$(find "$GEMINI/.gemini/skills" -mindepth 1 -maxdepth 1 -type l | wc -l | tr -d ' ')" "0" "Gemini skill links retired on adapter switch"
 
+# Google Antigravity materialization: workspace plugin in .agents/plugins/docod/
+# with plugin.json, 28 subagents (subagent: true, mainAgent: false, explicit tools),
+# 10 slash command skills (/docod-*), 13 normalized craft skills, rules/AGENTS.md,
+# collision preservation, idempotent reinstall, and clean retirement.
+AGY="$TMP/antigravity"
+mkdir -p "$AGY/.agents/plugins/docod/agents" "$AGY/.agents/plugins/docod/skills/docod-status"
+printf '%s\n' '---' 'name: docod-frd' 'description: "mine"' '---' 'user-owned agy agent' > "$AGY/.agents/plugins/docod/agents/docod-frd.md"
+printf '%s\n' '---' 'name: docod-status' 'description: "mine"' '---' 'user-owned agy skill' > "$AGY/.agents/plugins/docod/skills/docod-status/SKILL.md"
+LC_ALL=C bash "$ROOT/install.sh" "$AGY" --adapter antigravity >/dev/null
+grep -q '^adapter: antigravity$' "$AGY/docod.yaml" || fail "Antigravity adapter not recorded"
+grep -q '^user-owned agy agent$' "$AGY/.agents/plugins/docod/agents/docod-frd.md" || fail "user-owned Antigravity agent was overwritten"
+grep -q '^user-owned agy skill$' "$AGY/.agents/plugins/docod/skills/docod-status/SKILL.md" || fail "user-owned Antigravity skill was overwritten"
+assert_file "$AGY/.agents/plugins/docod/plugin.json"
+assert_file "$AGY/.agents/plugins/docod/rules/AGENTS.md"
+[ -e "$AGY/GEMINI.md" ] || fail "missing GEMINI.md for Antigravity"
+assert_count "$(find "$AGY/.agents/plugins/docod/agents" -maxdepth 1 -name 'docod-*.md' | wc -l | tr -d ' ')" "28" "Antigravity agents including preserved collision"
+assert_count "$(find "$AGY/.agents/plugins/docod/skills" -mindepth 2 -maxdepth 2 -name 'SKILL.md' | wc -l | tr -d ' ')" "23" "Antigravity plugin skills (10 cmds + 13 craft)"
+assert_absent "$AGY/.claude/commands"
+assert_absent "$AGY/.claude/agents"
+assert_absent "$AGY/.codex/agents"
+assert_absent "$AGY/.gemini/commands"
+assert_absent "$AGY/.agents/skills"
+python3 - "$AGY" <<'PY'
+import json, pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+pdir = root / ".agents/plugins/docod"
+manifest = json.loads((pdir / "plugin.json").read_text(encoding="utf-8"))
+assert manifest["name"] == "docod"
+assert manifest["displayName"] == "DOCOD"
+assert manifest["version"]
+assert manifest["description"]
+expected_cmds = {f"docod-{c}" for c in ("status", "start", "continue", "approve", "ws", "run", "report", "lead", "loop", "diagnose")}
+found_skills = {p.parent.name for p in (pdir / "skills").glob("*/SKILL.md")}
+assert expected_cmds.issubset(found_skills), f"missing command skills: {expected_cmds - found_skills}"
+for p in (pdir / "skills").glob("*/SKILL.md"):
+    text = p.read_bytes().decode("utf-8")
+    assert text.startswith("---\n"), f"missing frontmatter in {p}"
+    fm = text.split("---\n", 2)[1]
+    m_name = re.search(r"^name:\s*(\S+)", fm, re.M)
+    m_desc = re.search(r"^description:\s*\S", fm, re.M)
+    assert m_name and m_name.group(1) == p.parent.name, f"skill name must match dir in {p}: {m_name and m_name.group(1)}"
+    assert m_desc, f"missing description in {p}"
+for p in (pdir / "agents").glob("docod-*.md"):
+    text = p.read_bytes().decode("utf-8")
+    assert text.startswith("---\n"), f"missing frontmatter in {p}"
+    if p.name == "docod-frd.md":
+        continue
+    fm = text.split("---\n", 2)[1]
+    assert "subagent: true" in fm, f"missing subagent: true in {p}"
+    assert "mainAgent: false" in fm, f"missing mainAgent: false in {p}"
+    assert "tools:" in fm and "run_command" in fm and "write_file" in fm, f"missing explicit tools in {p}"
+PY
+# Reinstall is idempotent and mismatch refuses.
+bash "$ROOT/install.sh" "$AGY" --adapter antigravity >/dev/null
+if bash "$ROOT/install.sh" "$AGY" --adapter gemini >/dev/null 2>&1; then
+  fail "Antigravity adapter mismatch should refuse"
+fi
+# Switching away retires only DOCOD-owned Antigravity files; user-owned namesakes survive.
+sed -i.bak 's/^adapter: antigravity$/adapter: agents-1/' "$AGY/docod.yaml"
+rm -f "$AGY/docod.yaml.bak"
+bash "$ROOT/install.sh" "$AGY" --adapter agents-1 >/dev/null
+assert_count "$(find "$AGY/.agents/plugins/docod/agents" -maxdepth 1 -name 'docod-*.md' | wc -l | tr -d ' ')" "1" "user-owned Antigravity agent after adapter switch"
+assert_count "$(find "$AGY/.agents/plugins/docod/skills" -mindepth 2 -maxdepth 2 -name 'SKILL.md' | wc -l | tr -d ' ')" "1" "user-owned Antigravity skill after adapter switch"
+grep -q '^user-owned agy agent$' "$AGY/.agents/plugins/docod/agents/docod-frd.md" || fail "adapter switch removed user-owned Antigravity agent"
+grep -q '^user-owned agy skill$' "$AGY/.agents/plugins/docod/skills/docod-status/SKILL.md" || fail "adapter switch removed user-owned Antigravity skill"
+assert_absent "$AGY/.agents/plugins/docod/plugin.json"
+assert_absent "$AGY/.agents/plugins/docod/rules/AGENTS.md"
+
 # Neutral materialization stays free of vendor-specific agent directories.
 NEUTRAL="$TMP/agents-1"
 mkdir -p "$NEUTRAL"

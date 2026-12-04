@@ -718,6 +718,26 @@ migration:
   # RESOLVED — they stay on record. A deleted blocker is a blocker that comes back.
   # ---------------------------------------------------------------------------
   resolved:
+    - id: antigravity-adapter
+      was: minor
+      issue: |
+        The 1.30.0 `gemini` adapter targets Gemini CLI (`.gemini/commands/docod/*.toml`,
+        `.gemini/agents/`, `.gemini/skills/`). Google Antigravity ignores
+        workspace `.gemini/` directories and discovers workspace customizations
+        under `.agents/` (skills, subagents, rules, and plugins in
+        `.agents/plugins/`), so typing `/docod` in Antigravity showed no DOCOD
+        commands.
+      resolution: |
+        1.32.0: added a dedicated `antigravity` adapter (`adapters/antigravity.yaml`
+        + `install.sh --adapter antigravity`) keeping `gemini` cleanly scoped to
+        Gemini CLI. Materializes a self-contained workspace plugin in
+        `.agents/plugins/docod/` with `plugin.json`, 10 `/docod-*` command
+        skills (frontmatter `name` matching directory name), 28 subagents with
+        `subagent: true`, `mainAgent: false` and explicit Antigravity `tools:`,
+        13 normalized craft skills, and `rules/AGENTS.md` plus root
+        `AGENTS.md`/`GEMINI.md`. Validated by `validate-layers.py` and
+        `tests/install-adapters.sh`.
+
     - id: runtime-modularization-w3
       was: minor
       issue: |

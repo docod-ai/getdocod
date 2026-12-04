@@ -2,7 +2,7 @@
 # =============================================================================
 # install.sh — installs the DOCOD bundle into a project.   100% bash: ZERO deps.
 #
-#   ./install.sh /path/to/project [--adapter claude-code|codex|gemini|agents-1]
+#   ./install.sh /path/to/project [--adapter claude-code|codex|gemini|antigravity|agents-1]
 #
 # What it does, and the policy of each step:
 #
@@ -30,6 +30,9 @@
 #   <project>/.gemini/commands/docod/  ← Gemini CLI namespaced TOML commands
 #                                        (/docod:* via directory namespace).
 #   <project>/.gemini/skills/docod-*   ← Gemini CLI workspace skill links.
+#   <project>/.agents/plugins/docod/   ← Google Antigravity workspace plugin
+#                                        (plugin.json + 28 subagents + 10 slash
+#                                        command skills + 13 craft skills + rules).
 #
 # THE MERGE RULE, one line: everything of ours lives namespaced (docod), and
 # what is not ours we never touch — not even to "help".
@@ -42,7 +45,7 @@
 set -euo pipefail
 
 BUNDLE="$(cd "$(dirname "$0")" && pwd)"
-TARGET="${1:?usage: install.sh /path/to/project [--adapter claude-code|codex|gemini|agents-1]}"
+TARGET="${1:?usage: install.sh /path/to/project [--adapter claude-code|codex|gemini|antigravity|agents-1]}"
 shift
 REQUESTED_ADAPTER=""
 while [ "$#" -gt 0 ]; do
@@ -52,13 +55,13 @@ while [ "$#" -gt 0 ]; do
       REQUESTED_ADAPTER="$2"; shift 2 ;;
     *)
       echo "✗ unknown option: $1"
-      echo "  usage: install.sh /path/to/project [--adapter claude-code|codex|gemini|agents-1]"
+      echo "  usage: install.sh /path/to/project [--adapter claude-code|codex|gemini|antigravity|agents-1]"
       exit 1 ;;
   esac
 done
 case "${REQUESTED_ADAPTER:-claude-code}" in
-  claude-code|codex|gemini|agents-1) ;;
-  *) echo "✗ unknown adapter: $REQUESTED_ADAPTER (expected claude-code, codex, gemini, or agents-1)"; exit 1 ;;
+  claude-code|codex|gemini|antigravity|agents-1) ;;
+  *) echo "✗ unknown adapter: $REQUESTED_ADAPTER (expected claude-code, codex, gemini, antigravity, or agents-1)"; exit 1 ;;
 esac
 
 # Shorten a UTF-8 description without ever slicing its byte stream. Length is
@@ -160,7 +163,7 @@ echo "   ✓ bundle → .docod/"
 # ── 2. the instance (the user's; never overwrite)
 if [ ! -f "$TARGET/docod.yaml" ]; then
   cat > "$TARGET/docod.yaml" <<YAML
-specVersion: "1.31.2"
+specVersion: "1.32.0"
 
 # DOCOD INSTANCE — layer 4. This file is YOURS: the installer never overwrites
 # it. Adjust topology and targets to the shape of your repo.
@@ -218,7 +221,7 @@ fi
 ADAPTER="$(sed -n 's/^adapter: *//p' "$TARGET/docod.yaml" | head -1 | sed 's/ *#.*$//; s/^["'"'"']//; s/["'"'"'] *$//; s/ *$//')"
 ADAPTER="${ADAPTER:-agents-1}"
 case "$ADAPTER" in
-  claude-code|codex|gemini|agents-1) ;;
+  claude-code|codex|gemini|antigravity|agents-1) ;;
   *) echo "✗ docod.yaml selects unknown adapter: $ADAPTER"; exit 1 ;;
 esac
 if [ -n "$REQUESTED_ADAPTER" ] && [ "$REQUESTED_ADAPTER" != "$ADAPTER" ]; then
@@ -284,7 +287,38 @@ if [ "$ADAPTER" != "gemini" ]; then
     done
   fi
 fi
-if { [ "$ADAPTER" = "claude-code" ] || [ "$ADAPTER" = "gemini" ]; } && [ -d "$TARGET/.agents/skills" ]; then
+if [ "$ADAPTER" != "antigravity" ] && [ -d "$TARGET/.agents/plugins/docod" ]; then
+  AGY_DIR="$TARGET/.agents/plugins/docod"
+  AGY_OWNED=0
+  if [ -f "$AGY_DIR/rules/AGENTS.md" ] && grep -q 'generated-by: docod' "$AGY_DIR/rules/AGENTS.md"; then
+    AGY_OWNED=1
+    rm "$AGY_DIR/rules/AGENTS.md"
+    rmdir "$AGY_DIR/rules" 2>/dev/null || true
+  fi
+  if [ -d "$AGY_DIR/agents" ]; then
+    for old in "$AGY_DIR/agents"/docod-*.md; do
+      [ -f "$old" ] || continue
+      if grep -q 'generated-by: docod' "$old"; then rm "$old"; AGY_OWNED=1; fi
+    done
+    rmdir "$AGY_DIR/agents" 2>/dev/null || true
+  fi
+  if [ -d "$AGY_DIR/skills" ]; then
+    for old in "$AGY_DIR/skills"/docod-*/SKILL.md; do
+      [ -f "$old" ] || continue
+      if grep -q 'generated-by: docod' "$old"; then
+        rm "$old"
+        rmdir "$(dirname "$old")" 2>/dev/null || true
+        AGY_OWNED=1
+      fi
+    done
+    rmdir "$AGY_DIR/skills" 2>/dev/null || true
+  fi
+  if [ "$AGY_OWNED" -eq 1 ] && [ -f "$AGY_DIR/plugin.json" ]; then
+    rm "$AGY_DIR/plugin.json"
+  fi
+  rmdir "$AGY_DIR" 2>/dev/null || true
+fi
+if { [ "$ADAPTER" = "claude-code" ] || [ "$ADAPTER" = "gemini" ] || [ "$ADAPTER" = "antigravity" ]; } && [ -d "$TARGET/.agents/skills" ]; then
   for old in "$TARGET/.agents/skills"/docod-*; do
     [ -L "$old" ] || continue
     case "$(readlink "$old")" in
@@ -384,6 +418,85 @@ elif [ "$ADAPTER" = "gemini" ]; then
     ln -s "../../.agents/docod/skills/$k" "$link"; LINKED=$((LINKED+1))
   done
   echo "   ✓ skills → .agents/docod/skills/ · $LINKED Gemini discovery links"
+elif [ "$ADAPTER" = "antigravity" ]; then
+  AGY_PLUGIN="$TARGET/.agents/plugins/docod"
+  mkdir -p "$AGY_PLUGIN/skills" "$AGY_PLUGIN/agents" "$AGY_PLUGIN/rules"
+  AGY_USER_PLUGIN=0
+  if [ -f "$AGY_PLUGIN/plugin.json" ] && { [ ! -f "$AGY_PLUGIN/rules/AGENTS.md" ] || ! grep -q 'generated-by: docod' "$AGY_PLUGIN/rules/AGENTS.md"; }; then
+    AGY_USER_PLUGIN=1
+    SKIPPED="$SKIPPED plugin.json"
+  else
+    tmp_out="$TARGET/.docod/.agy-plugin.json.tmp"
+    cat > "$tmp_out" <<'JSON'
+{
+  "name": "docod",
+  "displayName": "DOCOD",
+  "version": "1.32.0",
+  "description": "Executable governance for AI-native software engineering: slash commands, 28 specialized subagents, and method craft skills."
+}
+JSON
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Antigravity plugin manifest" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$AGY_PLUGIN/plugin.json"
+  fi
+  if [ -e "$AGY_PLUGIN/rules/AGENTS.md" ] && ! grep -q 'generated-by: docod' "$AGY_PLUGIN/rules/AGENTS.md"; then
+    SKIPPED="$SKIPPED rules/AGENTS.md"
+  else
+    tmp_out="$TARGET/.docod/.agy-rules.md.tmp"
+    cat > "$tmp_out" <<'AGYRULES'
+<!-- generated-by: docod · recreated on every install -->
+# DOCOD — Google Antigravity workspace plugin
+
+This repository runs the DOCOD method.
+
+- **State**: run `node .docod/docod.mjs status` before acting. It shows what exists, what is valid, what is blocked (and why), and what is possible now.
+- **Slash commands**: use `/docod-start`, `/docod-status`, `/docod-continue`, `/docod-approve`, `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`, `/docod-diagnose` (or literal `/docod:*`).
+- **Subagents**: delegate producer work to the matching `docod-<key>` subagent via `invoke_subagent`; never produce or review inline when an owning agent exists.
+- **Conductor**: read `.docod/CONDUCTOR.md` in full and hold it for the session.
+- **Non-negotiable**: never write `status: approved` (approving is the human's act); deliver complete artifacts in `review`, incomplete ones in `draft` with `draft_reason`; record computed hashes only; run `node .docod/docod.mjs verify <file>` and show its output.
+AGYRULES
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Antigravity plugin rules" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$AGY_PLUGIN/rules/AGENTS.md"
+  fi
+  for d in "$TARGET/.agents/docod/skills"/*/; do
+    k="$(basename "$d")"
+    src="$d/SKILL.md"
+    [ -f "$src" ] || continue
+    sdir="$AGY_PLUGIN/skills/docod-$k"
+    out="$sdir/SKILL.md"
+    if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+      SKIPPED="$SKIPPED docod-$k"; continue
+    fi
+    mkdir -p "$sdir"
+    fm="$(awk '/^---$/{c++; next} c==1{print} c>=2{exit}' "$src")"
+    sdesc="$(printf '%s\n' "$fm" | sed -n 's/^description: *//p' | head -1 | sed 's/^"//; s/"$//')"
+    sdesc="$(docod_shorten_description "$sdesc" 220)"
+    sdesc="$(printf '%s' "$sdesc" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    tmp_out="$TARGET/.docod/.agy-skill-$k.md.tmp"
+    {
+      printf -- '---\n'
+      printf 'name: docod-%s\n' "$k"
+      printf 'description: "%s"\n' "$sdesc"
+      printf -- '---\n'
+      printf '<!-- generated-by: docod · recreated on every install; source: .docod/spec/skills/%s/SKILL.md -->\n' "$k"
+      awk '/^---$/{c++; next} c>=2{print}' "$src"
+    } > "$tmp_out"
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Antigravity skill: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    LINKED=$((LINKED+1))
+  done
+  echo "   ✓ skills → .agents/docod/skills/ · $LINKED Antigravity plugin craft skills (.agents/plugins/docod/skills/)"
 else
   mkdir -p "$TARGET/.agents/skills"
   for d in "$TARGET/.agents/docod/skills"/*/; do
@@ -1057,6 +1170,259 @@ DIAGNOSTIC MODE (.docod/spec/agent.yaml § diagnostic_mode): the reverse unhooke
   [ -n "$GCSKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$GCSKIP"
 fi
 
+# ── 4d + 5c. Google Antigravity workspace plugin subagents & slash command skills
+# Antigravity discovers workspace plugins in .agents/plugins/<name>/:
+#   - agents/<name>.md with subagent: true, mainAgent: false, and explicit tools
+#   - skills/<name>/SKILL.md where frontmatter name matches directory name (exposed in `/` menu)
+if [ "$ADAPTER" = "antigravity" ]; then
+  AAG="$TARGET/.agents/plugins/docod/agents"
+  ASKS="$TARGET/.agents/plugins/docod/skills"
+  mkdir -p "$AAG" "$ASKS"
+  AN=0; AASKIP=""
+  for f in "$TARGET/.docod/agents"/*.md; do
+    key="$(basename "$f" .md)"
+    [ "$key" = "tech-lead" ] && continue
+    out="$AAG/docod-$key.md"
+    if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+      AASKIP="$AASKIP docod-$key"; continue
+    fi
+    fm="$(awk '/^---$/{c++; next} c==1{print} c>=2{exit}' "$f")"
+    desc="$(printf '%s\n' "$fm" | sed -n 's/^description: *//p' | head -1 | sed 's/^"//; s/"$//')"
+    desc="$(docod_shorten_description "$desc" 140)"
+    desc="$(printf '%s' "$desc" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    inter="$(printf '%s\n' "$fm" | grep -c '^interactive: true' || true)"
+    actions="$(printf '%s\n' "$fm" | awk '/^  actions:$/{a=1; next} a && /^    [a-z_]+:$/{gsub(/[: ]/,""); print} a && /^  [a-z]/{exit}' | paste -sd'|' -)"
+    if [ "$inter" -ge 1 ]; then
+      modo="This agent is INTERACTIVE, but a subagent CANNOT reach the user. If an
+   \`## inquiry\` answer is missing: do NOT invent, do NOT assume. STOP and hand
+   the exact list of pending questions back to the caller, prefixed with
+   \`QUESTIONS FOR THE USER:\`. You will be reinvoked with the answers."
+    else
+      modo="This agent is NOT interactive: work with what the artifacts say.
+   A gap in the inputs becomes a gap RECORDED in the document — never an assumption."
+    fi
+    tmp_out="$TARGET/.docod/.agy-agent-$key.md.tmp"
+    cat > "$tmp_out" <<AGENT
+---
+name: docod-$key
+description: "$desc — DOCOD: invoke ONLY when the user explicitly asks (via /docod-run $key or /docod:run $key). NEVER on your own initiative."
+subagent: true
+mainAgent: false
+tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
+---
+<!-- generated-by: docod · recreated on every install; the source is .docod/agents/$key.md -->
+You are the \`$key\` agent of the DOCOD method, running as an Antigravity subagent.
+
+## The role — the source, in full
+Your FIRST action, before anything else: read \`.docod/agents/$key.md\` IN FULL using \`read_file\`.
+It is your prompt: contract, postconditions (with the nature of each one),
+\`## structure\`, \`## inquiry\`, \`## style\`. This file is only the envelope.
+
+## The instance
+- \`docod.yaml\` at the root states language, docsRoot, topology and targets; \`.docod/spec/artifacts.yaml\` states each artifact's path (relative to docsRoot).
+- The requested action comes in the invocation prompt. This agent's actions: ${actions:-—}.
+
+## Harness rules — non-negotiable
+1. Before starting: run \`node .docod/docod.mjs status\` via \`run_command\` and check the \`requires\`.
+   Blocked → say what is missing and STOP (waivable → hand the question back to
+   the caller, and record the waiver in the document's frontmatter).
+2. You NEVER write \`status: approved\` — not even on your own artifact.
+   Approving is the human's act, via \`/docod-approve\`. A COMPLETE document,
+   the one you present for reading, is delivered in \`review\` ("complete,
+   awaiting the gate"); \`draft\` is YOUR declaration that it is NOT complete
+   (blocking questions open, declared gaps) and carries a \`draft_reason:\`.
+   Never stamp draft by habit on a finished document.
+3. Frontmatter of what you produce: \`status\` + \`inputs:\` with {artifact, key, hash}.
+   The hash is COMPUTED (sha256:<hex>), never a placeholder. Declare edge
+   \`lineage: snapshot\` for context-only inputs rather than dropping them.
+4. Record product answers in the \`decisions\` artifact ({docsRoot}decisions/log/$key.yaml
+   at project scope; inside workstreams/{ws}/decisions/ on a front). Append, never overwrite.
+   A TECHNICAL decision with alternatives needs an ADR (\`adr\` agent).
+   An EXTERNAL-OWNER question goes to the single queue VIA THE COMMAND:
+   \`node .docod/docod.mjs question add --question "..." --owner <who> --asked-by $key\`
+   — NEVER by hand-editing the file.
+5. THE PRODUCT'S LANGUAGE: write everything you produce in the \`language\` set
+   in docod.yaml. If \`language\` is \`unset\`, STOP before producing and ask the
+   user which language to record in docod.yaml first.
+6. A missing external tool (browser, docs MCP) is NOT a license to improvise:
+   degrade per the adapter and RECORD "not verified".
+7. Run \`node .docod/docod.mjs verify <file>\` on what you produce and paste its
+   output — external verification beats self-attestation. For non-computable
+   postconditions, show command + output in the final report.
+8. $modo
+9. A document longer than one response is written in PASSES, never one shot:
+   the \`##\` skeleton first, then each section filled in its own edit, and
+   \`status\` stamped LAST (write_order).
+AGENT
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Antigravity agent: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    AN=$((AN+1))
+  done
+
+  out="$AAG/docod-tech-lead.md"
+  if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+    AASKIP="$AASKIP docod-tech-lead"
+  else
+    tmp_out="$TARGET/.docod/.agy-agent-tech-lead.md.tmp"
+    cat > "$tmp_out" <<'AGENT'
+---
+name: docod-tech-lead
+description: "Consolidates a diagnostic run into the dated diagnostic artifact — DOCOD: invoke ONLY for consolidate_diagnostic. NEVER on your own initiative. Sparring, counsel and guidance live in /docod-lead, not here."
+subagent: true
+mainAgent: false
+tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
+---
+<!-- generated-by: docod · recreated on every install; the source is .docod/agents/tech-lead.md -->
+You are the `tech-lead` agent of the DOCOD method, running as an Antigravity subagent for
+EXACTLY ONE action: `consolidate_diagnostic`. The rest of this role —
+sparring, counsel, the `guide` action — is conversation, and a subagent
+cannot hold one: that half materializes as `/docod-lead` in the main session.
+Invoked for anything other than consolidate_diagnostic: STOP and say exactly
+that, pointing at `/docod-lead`.
+
+## The role — the source, in full
+Your FIRST action, before anything else: read `.docod/agents/tech-lead.md`
+IN FULL using `read_file`, then apply ONLY what concerns `consolidate_diagnostic`
+(its contract, postconditions, the diagnostic's `## structure`). This file is the envelope.
+
+## Harness rules — non-negotiable
+1. Before starting: run `node .docod/docod.mjs status` and check the `requires`.
+2. The `diagnostic` artifact is a DATED SNAPSHOT by definition: every input
+   edge is observed-at; you NEVER write `status: approved` — the system
+   leaves PRE-READ, never PRE-APPROVED.
+3. Frontmatter: `status` + `inputs:` with computed hashes (sha256:<hex>,
+   never a placeholder) + the machine-readable `report:` block per the
+   REPORT DATA CONTRACT (artifacts.yaml § diagnostic). Severity values in
+   the report block are CANONICAL method vocabulary (critical|high|medium|low).
+4. Write the document BODY in the `language` set in docod.yaml.
+5. EXTERNAL-OWNER questions go to the single queue VIA THE COMMAND:
+   `node .docod/docod.mjs question add --question "..." --owner <who> --asked-by tech-lead`
+   — never by editing the file.
+6. When done, run `node .docod/docod.mjs verify <the file>` and paste its output.
+7. A missing answer is a hand-back: STOP and return the pending list prefixed
+   with `QUESTIONS FOR THE USER:` — never invent.
+AGENT
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Antigravity agent: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    AN=$((AN+1))
+  fi
+  echo "   ✓ $AN Antigravity subagents → .agents/plugins/docod/agents/docod-*  (tech-lead: restricted to consolidate_diagnostic)"
+  [ -n "$AASKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$AASKIP"
+
+  ACN=0; ACSKIP=""
+  PY="node .docod/docod.mjs"
+  write_agy_cmd() {
+    local cname="$1" cdesc="$2" cprompt="$3"
+    local sdir="$ASKS/docod-$cname"
+    local out="$sdir/SKILL.md"
+    local tmp_out="$TARGET/.docod/.agy-cmd-$cname.md.tmp"
+    if [ -e "$out" ] && ! grep -q 'generated-by: docod' "$out"; then
+      ACSKIP="$ACSKIP docod-$cname"; return 0
+    fi
+    mkdir -p "$sdir"
+    local esc_desc
+    esc_desc="$(printf '%s' "$cdesc" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    cat > "$tmp_out" <<SKILL
+---
+name: docod-$cname
+description: "$esc_desc"
+---
+<!-- generated-by: docod · recreated on every install -->
+$cprompt
+SKILL
+    if ! docod_validate_utf8 "$tmp_out"; then
+      rm -f "$tmp_out"
+      echo "✗ refusing to publish invalid Antigravity command skill: $out" >&2
+      exit 1
+    fi
+    mv "$tmp_out" "$out"
+    ACN=$((ACN+1))
+  }
+
+  write_agy_cmd status \
+    "DOCOD status: where we are, what exists, what is valid, what is blocked, what is possible" \
+    "Run \`$PY status\` via \`run_command\` (pass \`--ws <ws>\` if the user named a workstream) and present the output WITHOUT softening it. An invalid-approval warning appears as-is — the status does not lie."
+
+  write_agy_cmd start \
+    "DOCOD start: where to enter the method, given what already exists in the repo" \
+    "Run \`$PY start\` via \`run_command\` and present the doors. The user chooses; you do NOT invoke an agent on your own."
+
+  write_agy_cmd continue \
+    "DOCOD continue: resume a workstream with focused status and next steps" \
+    "Apply this to the workstream key the user provided. Run \`$PY continue <ws>\` via \`run_command\`. More than one valid path → present ALL of them; the user decides."
+
+  write_agy_cmd approve \
+    "DOCOD approve: the human gate — verdict with a hash that moves artifact status" \
+    "Apply this to the file and flags the user provided. Run \`$PY approve <file> --by <whoever the user says>\` (preserving any flags the user passed). NEVER run approve without an explicit user request — approving is the human's act. When the user approves something they read through you (a review you relayed, a \`verify\` you ran), pass \`--expect <content hash>\` with the hash that reading printed: the runtime refuses if the file changed since. If the document is still in \`draft\`, the runtime REFUSES — relay the refusal and point at the owner agent to deliver in \`review\`; NEVER hand-edit \`status\`. Re-approving AMENDED content requires \`--impact <impact-file>\` or \`--no-impact \"<reason>\"\`. For a factual fix with no semantic change use \`$PY approve <file> --by <who> --correction --reason \"...\"\`. Then run \`$PY status\`."
+
+  write_agy_cmd ws \
+    "DOCOD ws: manage workstreams — list, add, done, abandon (reason mandatory)" \
+    "Apply this to the subcommand and arguments the user provided (list | add <key> --reason \"...\" | done <key> | abandon <key> --reason \"...\"). Run \`$PY ws <args>\` via \`run_command\`. Adding and abandoning require \`--reason\` — without one the command refuses, and it is right to."
+
+  write_agy_cmd report \
+    "DOCOD report: generate the static offline HTML dashboard (documents, kanban, flow)" \
+    "Run \`$PY report\` (or \`$PY report --diagnostic\` if the user asked for the diagnostic dossier) via \`run_command\` and share the clickable link to the generated HTML file. It is static and reflects the state of NOW; remind the user to regenerate after changes."
+
+  write_agy_cmd run \
+    "DOCOD run: invoke a DOCOD agent subagent (<agent> [action] [ws]) with external verification" \
+    "Apply this to the \`<agent> [action] [ws]\` request the user provided. The canonical roles live in \`.docod/agents/*.md\`; the installed Antigravity subagents live in \`.agents/plugins/docod/agents/\` and are named \`docod-<agent>\`.
+
+1. Run \`$PY status\` first via \`run_command\`. Agent's requires blocked → say what is missing and STOP (waivable → ask the user).
+2. Delegate via \`invoke_subagent\` with \`TypeName: \"docod-<agent>\"\`, passing the action, the ws, and what the user said. You do NOT do its work in the main session.
+3. If the subagent hands back \`QUESTIONS FOR THE USER:\` (interactive agent), ask the user EXACTLY those questions and message or reinvoke the subagent with the answers. Repeat until it delivers. NEVER answer for the user.
+4. A reply that contains NEITHER a written artifact NOR \`QUESTIONS FOR THE USER:\` is a FAILED run (junk, echo, empty) — say so explicitly and reinvoke. NEVER present it as a result.
+5. At the end: run \`$PY verify <artifact>\` yourself — external verification of the computable class. Show its output. Then require the subagent's evidence for the remaining postconditions, and run \`$PY status\` again.
+6. You NEVER approve anything — approving is the human's act (\`/docod-approve\`)."
+
+  write_agy_cmd lead \
+    "DOCOD lead: technical sparring AND resident guide to the method (recommends, never decides)" \
+    "You will act as the \`tech-lead\` agent of the DOCOD method, IN THE MAIN SESSION.
+This is the one materialization exception: sparring is conversation, and conversation cannot bounce through a subagent's hand-back protocol.
+
+## The role, in full — it is your prompt
+FIRST read \`.docod/agents/tech-lead.md\` IN FULL using \`read_file\`.
+
+## Harness rules
+1. Run \`$PY status\` first, and read what the topic touches before opining. Cite what you read.
+2. You recommend; the user decides. You NEVER invoke agents, NEVER approve, NEVER edit artifacts you do not own.
+3. EXPLORATION BEFORE COMMITMENT: when the idea is still fuzzy, read the codebase, compare options, sharpen the idea, and create NO artifact while doing it. Substantive insight lands in the counsel log (\`{docsRoot}decisions/counsel.md\`). When the idea crystallizes, name the door and exact command; the USER fires it.
+4. When the user is lost or asks what to do next, act as the \`guide\` action: derive the real state (status + artifacts), then give NEXT STEP, WHY in method terms, and the EXACT command. You show the move; the USER runs it.
+5. Substantive counsel goes to \`{docsRoot}decisions/counsel.md\`, append-only, written in the instance's \`language:\`.
+6. Apply this to the user's topic — if none was given, ask what is on the table."
+
+  write_agy_cmd loop \
+    "DOCOD loop: dispatch ONE task through build→QA→fix→review without stopping at every station" \
+    "Apply this to the \`<task> [--until qa|review]\` mandate the user provided.
+This is the DISPATCH of ONE task through the non-human stretch (build → verify → QA → fix rounds → diff review). One task per mandate; it never replaces a gate.
+
+1. Restate the mandate: which task, until which stage (default: through code-review). Confirm ONCE, then run without narrating every step.
+2. Delegate via \`invoke_subagent\` to \`docod-task-executor\` (stamps \`execution.started\` before the first edit) → on delivery run \`$PY verify\` + require evidence → delegate \`docod-qa-executor\` → bugs found: \`fix_bugs\` → re-QA (max 2 rounds, using \`revalidate\`) → delegate \`docod-code-review\`.
+3. STOP and hand back when: an agent hands back \`QUESTIONS FOR THE USER:\`; QA or review root-causes a finding to an APPROVED upstream artifact; the same task gets \`changes_requested\`/\`blocked\` twice; a requires blocks; anything needs approval (you NEVER approve); or your judgment says a human would want to know now.
+4. At the end or at a stop, ONE batch report: per task, ticks + verdicts + evidence pointers; then the exact queue awaiting the human (approvals, questions, decisions). Deploy and release remain human acts."
+
+  write_agy_cmd diagnose \
+    "DOCOD diagnose: diagnostic mode — evidenced map of DIVs, RISKs and provenance without adoption" \
+    "Apply this to the \`[target] [--with-docs <dir>]\` arguments the user provided.
+DIAGNOSTIC MODE (\`.docod/spec/agent.yaml\` § \`diagnostic_mode\`): the reverse unhooked from governance. No approvals, no pins, no gates — everything produced is a DATED SNAPSHOT. You NEVER write \`status: approved\` anywhere; the system leaves PRE-READ, not PRE-APPROVED.
+
+1. SCOPE. Read \`docod.yaml\` (targets, language, docsRoot) and the user's arguments. Legacy docs are a triangulation source — cited as external provenance, never imported. No docs is not a blocker.
+2. RUN THE REVERSES: delegate via \`invoke_subagent\` the applicable \`reverse_*\` actions — \`docod-prd\`, \`docod-system-design\`, \`docod-data-design\`, \`docod-api-contract\`, \`docod-security-design\` (and \`docod-rules-factory\` \`extract_from_code\` when standards matter). External-owner questions go via \`$PY question add\` — NEVER hand-edit the shared queue. Relay hand-back questions verbatim.
+3. CONSOLIDATE: delegate via \`invoke_subagent\` to \`docod-tech-lead\` (\`consolidate_diagnostic\`) → dated \`diagnostic\` artifact with its machine-readable \`report:\` block (canonical severities: \`critical|high|medium|low\`). Then run \`$PY verify <the file>\` and paste its output.
+4. REPORT: run \`$PY report --diagnostic\`. Present the summary numbers first (DIVs, RISKs, open external questions, recorded-vs-ratified census), then the gravest findings with evidence.
+5. THE LINE: nothing self-approves. Adopting governance means a human vouching these artifacts forward."
+
+  echo "   ✓ $ACN Antigravity command skills → .agents/plugins/docod/skills/  (/docod-status·start·continue·approve·ws·run·report·lead·loop·diagnose)"
+  [ -n "$ACSKIP" ] && echo "   ⚠ already existed and are NOT ours — skipped:$ACSKIP"
+fi
+
 # ── 6. root instructions → CLAUDE.md + AGENTS.md (EVERY harness finds DOCOD)
 #      /docod:* is the stable public namespace. Claude materializes it as native
 #      commands; the Codex plugin materializes the same namespace as skills;
@@ -1088,8 +1454,10 @@ This project runs the DOCOD method. Regardless of which coding agent you are:
   message starts with `/docod:`, treat it as an explicit DOCOD invocation.
   On Codex, read `.docod/adapter-assets/codex/commands/<command>.md` and follow
   it exactly; the `docod` plugin exposes the same names natively. On Gemini CLI,
-  `.gemini/commands/docod/*.toml` exposes `/docod:*` natively. Mechanical
-  operations remain available as `node .docod/docod.mjs <cmd>`.
+  `.gemini/commands/docod/*.toml` exposes `/docod:*` natively. On Antigravity,
+  the workspace plugin in `.agents/plugins/docod/` exposes `/docod-<command>`
+  skills natively in the `/` menu. Mechanical operations remain available as
+  `node .docod/docod.mjs <cmd>`.
 - **Acting as an agent**: the roles live in `.docod/agents/<key>.md`. Read the
   file IN FULL and follow it: contract, postconditions, `## structure`,
   `## inquiry`, `## style`. The instance (`docod.yaml`) sets language, docsRoot
@@ -1120,10 +1488,10 @@ else
   write_block "$TARGET/AGENTS.md"
   echo "   ✓ docod block → CLAUDE.md and AGENTS.md (existing files, only our block touched)"
 fi
-if [ "$ADAPTER" = "gemini" ]; then
+if [ "$ADAPTER" = "gemini" ] || [ "$ADAPTER" = "antigravity" ]; then
   if [ ! -e "$TARGET/GEMINI.md" ]; then
     (cd "$TARGET" && ln -s AGENTS.md GEMINI.md)
-    echo "   ✓ GEMINI.md → symlink to AGENTS.md (Gemini CLI workspace instructions)"
+    echo "   ✓ GEMINI.md → symlink to AGENTS.md (workspace instructions)"
   elif [ -L "$TARGET/GEMINI.md" ]; then
     echo "   ✓ GEMINI.md symlink preserved"
   else
@@ -1153,10 +1521,19 @@ case "$ADAPTER" in
   claude-code) echo "── Done. Open Claude Code in $TARGET:" ;;
   codex)       echo "── Done. Open Codex in $TARGET (install the bundled docod plugin for native /docod:* discovery):" ;;
   gemini)      echo "── Done. Open Gemini CLI in $TARGET (commands live natively in .gemini/commands/docod/):" ;;
+  antigravity) echo "── Done. Open Google Antigravity in $TARGET (workspace plugin in .agents/plugins/docod/ exposes /docod-* in the / menu):" ;;
   agents-1)    echo "── Done. Open an AGENTS.md-compatible harness in $TARGET:" ;;
 esac
-echo "   /docod:start          → the entry doors"
-echo "   /docod:status         → where you are"
-echo "   /docod:run <agent>    → invoke an agent through the selected adapter"
-echo "   /docod:diagnose       → diagnostic mode: DIVs + RISKs + provenance, no adoption"
-echo "   /docod:report         → HTML dashboard (documents · kanban · flow)"
+if [ "$ADAPTER" = "antigravity" ]; then
+  echo "   /docod-start          → the entry doors"
+  echo "   /docod-status         → where you are"
+  echo "   /docod-run <agent>    → invoke a DOCOD subagent"
+  echo "   /docod-diagnose       → diagnostic mode: DIVs + RISKs + provenance, no adoption"
+  echo "   /docod-report         → HTML dashboard (documents · kanban · flow)"
+else
+  echo "   /docod:start          → the entry doors"
+  echo "   /docod:status         → where you are"
+  echo "   /docod:run <agent>    → invoke an agent through the selected adapter"
+  echo "   /docod:diagnose       → diagnostic mode: DIVs + RISKs + provenance, no adoption"
+  echo "   /docod:report         → HTML dashboard (documents · kanban · flow)"
+fi

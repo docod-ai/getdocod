@@ -5,6 +5,38 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.32.0] — 2026-12-04
+
+Native Google Antigravity adapter — the fifth harness profile, keeping
+`adapters/gemini.yaml` cleanly scoped to Gemini CLI while giving Antigravity
+native workspace discovery in `.agents/plugins/docod/`:
+
+- **Google Antigravity adapter (`adapters/antigravity.yaml` + `install.sh --adapter antigravity`)**:
+  full Layer 3 materialization with all 12 capabilities bound to Antigravity
+  tools and the 6 shared coercion points declared. Generates a self-contained
+  workspace plugin under `.agents/plugins/docod/`:
+  - `plugin.json` (`name: "docod"`, `displayName: "DOCOD"`, strict JSON);
+  - 10 slash command skills in `.agents/plugins/docod/skills/docod-<cmd>/SKILL.md`
+    (`/docod-status`, `/docod-start`, `/docod-continue`, `/docod-approve`,
+    `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`,
+    `/docod-diagnose`), with frontmatter `name` matching the folder name so
+    typing `/docod` surfaces all ten commands natively in the `/` menu;
+  - 28 workspace subagents in `.agents/plugins/docod/agents/docod-*.md` with
+    `subagent: true`, `mainAgent: false`, and explicit Antigravity `tools:`
+    grants (preventing read-only fallback), reading `.docod/agents/<key>.md`
+    in full (`docod-tech-lead` restricted to `consolidate_diagnostic`);
+  - 13 normalized method craft skills in `.agents/plugins/docod/skills/docod-*/SKILL.md`
+    and always-on `rules/AGENTS.md` plus root `AGENTS.md`/`GEMINI.md`;
+  - strict UTF-8 validation before publish, user-owned namesake preservation
+    (`generated-by: docod`), and clean retirement when switching adapters.
+- **Validators & tests**: `validate-layers.py` adds `antigravity` to Layer 1–2
+  neutrality and shipped-doc third-party checks (3 grants recorded in
+  `third-party-references.yaml`), verifies all 10 `write_agy_cmd` generators,
+  and `tests/install-adapters.sh` exercises clean install, collision
+  preservation, idempotent reinstall, mismatch refusal, and clean retirement.
+
+specVersion → 1.32.0 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.31.2] — 2026-12-04
 
 Wave 3 runtime modularization — decomposing `cmdVerify` (~1,000 lines) into a

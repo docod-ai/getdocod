@@ -996,8 +996,18 @@ Gemini CLI is a fully materialized adapter as of 1.30.0. It provides:
 - `GEMINI.md` workspace discovery instructions;
 - explicit hand-back questions, parent-session `verify`, and honest degradation when optional MCP tools are unavailable.
 
+### Google Antigravity
+
+Google Antigravity is a fully materialized adapter as of 1.32.0. It packages the workspace surface as a native Antigravity plugin in `.agents/plugins/docod/`:
+
+- native slash commands in `.agents/plugins/docod/skills/docod-<cmd>/SKILL.md` (typing `/docod` surfaces `/docod-status`, `/docod-start`, `/docod-continue`, `/docod-approve`, `/docod-ws`, `/docod-run`, `/docod-report`, `/docod-lead`, `/docod-loop`, `/docod-diagnose` directly in the `/` menu);
+- 28 native subagents in `.agents/plugins/docod/agents/docod-*.md` with `subagent: true`, `mainAgent: false`, and explicit Antigravity tool grants (thin envelopes reading `.docod/agents/<key>.md`, with `docod-tech-lead` restricted to `consolidate_diagnostic`);
+- 13 normalized method craft skills in `.agents/plugins/docod/skills/docod-*/SKILL.md`;
+- always-on plugin rules in `.agents/plugins/docod/rules/AGENTS.md` plus root `AGENTS.md` / `GEMINI.md`;
+- explicit hand-back questions, parent-session `verify`, and honest degradation when optional tooling is unavailable.
+
 The command vocabulary does not change between harnesses. `/docod:start` in
-Claude Code, `/docod:start` in Codex and `/docod:start` in Gemini CLI resolve
+Claude Code, Codex and Gemini CLI — and `/docod-start` in Antigravity — resolve
 to the same layer-2 command contract.
 
 ### The regulated profile
@@ -1045,7 +1055,7 @@ git clone https://github.com/docod-ai/getdocod
 ./getdocod/install.sh /path/to/your/project --adapter codex
 ```
 
-Supported values are `claude-code`, `codex`, `gemini`, and `agents-1`. Omitting
+Supported values are `claude-code`, `codex`, `gemini`, `antigravity`, and `agents-1`. Omitting
 `--adapter` preserves the historical default, `claude-code`. Once created,
 `docod.yaml` is the authority: the installer refuses a conflicting flag rather
 than silently rewriting the user's instance.
@@ -1139,6 +1149,9 @@ Gemini CLI native `/docod:*` custom commands when `adapter: gemini`.
 .gemini/skills/docod-*
 Gemini CLI workspace skill links when `adapter: gemini`.
 
+.agents/plugins/docod/
+Google Antigravity workspace plugin (`plugin.json`, 28 subagents, 10 `/docod-*` command skills, 13 craft skills, `rules/AGENTS.md`) when `adapter: antigravity`.
+
 CLAUDE.md
 A namespaced DOCOD discovery block.
 
@@ -1146,7 +1159,7 @@ AGENTS.md
 Created as a link when appropriate, allowing compatible harnesses to discover the method.
 
 GEMINI.md
-Created as a link (or updated in place with only our marked block) when `adapter: gemini`.
+Created as a link (or updated in place with only our marked block) when `adapter: gemini` or `adapter: antigravity`.
 ```
 
 Everything DOCOD owns is namespaced.

@@ -36,7 +36,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 # Any of these is layer 3 by definition.
 VENDOR = re.compile(
     r"\b(claude|anthropic|context7|playwright|cypress|selenium|deepseek|openai|"
-    r"gpt-?[0-9]|llama|gemini|cursor|copilot|windsurf|aider|phidata|agno|"
+    r"gpt-?[0-9]|llama|gemini|antigravity|cursor|copilot|windsurf|aider|phidata|agno|"
     r"langchain|crewai|duckduckgo|crawl4ai|tavily|ripgrep|axe-core|lighthouse)\b",
     re.I,
 )
@@ -544,7 +544,7 @@ def check_third_party_names():
     NAMES = re.compile(
         r"\b(openspec|fission|spec-?kit|kiro|devin|windsurf|aider|copilot|"
         r"servicenow|asana|trello|confluence|"
-        r"claude|anthropic|codex|openai|gemini|cursor|kimi)\b",
+        r"claude|anthropic|codex|openai|gemini|antigravity|cursor|kimi)\b",
         re.I,
     )
     reg_f = os.path.join(BASE, "third-party-references.yaml")
@@ -619,6 +619,10 @@ def check_generated_refs():
         match = re.search(r'^name:\s*docod-([a-z][a-z0-9-]*)\s*$', skill_body, re.MULTILINE)
         if match:
             non_agent_names.add(match.group(1))
+    # Antigravity exposes the ten orchestration commands as `docod-<cmd>` skills
+    # inside its workspace plugin; derive their names directly from install.sh.
+    for cmd_name in re.findall(r'write_agy_cmd\s+([a-z-]+)\b', text):
+        non_agent_names.add(cmd_name)
 
     seen = set()
     for rel, body in sources:
@@ -688,6 +692,16 @@ def check_adapter_materialization(adapters):
             if missing:
                 ERRORS.append(
                     "[adapters/gemini.yaml] missing Gemini TOML command generator(s) in install.sh: "
+                    + ", ".join(sorted(missing))
+                )
+
+        if key == "antigravity":
+            expected_cmds = {"status", "start", "continue", "approve", "ws", "run", "report", "lead", "loop", "diagnose"}
+            found_cmds = set(re.findall(r'write_agy_cmd\s+([a-z-]+)\b', installer))
+            missing = expected_cmds - found_cmds
+            if missing:
+                ERRORS.append(
+                    "[adapters/antigravity.yaml] missing Antigravity command skill generator(s) in install.sh: "
                     + ", ".join(sorted(missing))
                 )
 

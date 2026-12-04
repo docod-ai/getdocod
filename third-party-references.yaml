@@ -15,12 +15,15 @@
 # naming vendors is what layer 3 exists for.
 
 allowed:
-  - { name: claude, file: README.md,        reason: "adapter documentation — the Adapter support section names the harnesses the method materializes on" }
-  - { name: codex,  file: README.md,        reason: "adapter documentation — same section" }
-  - { name: gemini, file: README.md,        reason: "adapter documentation — same section" }
-  - { name: claude, file: ARCHITECTURE.md,  reason: "maintainer doc describes the materialization per harness (layers 3 concerns are named there by design)" }
-  - { name: codex,  file: ARCHITECTURE.md,  reason: "same — the Codex materialization section" }
-  - { name: gemini, file: ARCHITECTURE.md,  reason: "same — the Gemini CLI materialization section" }
-  - { name: claude, file: CHANGELOG.md,     reason: "release history of adapter work names the adapter it shipped" }
-  - { name: codex,  file: CHANGELOG.md,     reason: "same — the 1.14.0/1.18.0 adapter entries" }
-  - { name: gemini, file: CHANGELOG.md,     reason: "same — the 1.30.0 Gemini CLI adapter entry" }
+  - { name: claude,      file: README.md,        reason: "adapter documentation — the Adapter support section names the harnesses the method materializes on" }
+  - { name: codex,       file: README.md,        reason: "adapter documentation — same section" }
+  - { name: gemini,      file: README.md,        reason: "adapter documentation — same section" }
+  - { name: antigravity, file: README.md,        reason: "adapter documentation — same section" }
+  - { name: claude,      file: ARCHITECTURE.md,  reason: "maintainer doc describes the materialization per harness (layers 3 concerns are named there by design)" }
+  - { name: codex,       file: ARCHITECTURE.md,  reason: "same — the Codex materialization section" }
+  - { name: gemini,      file: ARCHITECTURE.md,  reason: "same — the Gemini CLI materialization section" }
+  - { name: antigravity, file: ARCHITECTURE.md,  reason: "same — the Google Antigravity materialization section" }
+  - { name: claude,      file: CHANGELOG.md,     reason: "release history of adapter work names the adapter it shipped" }
+  - { name: codex,       file: CHANGELOG.md,     reason: "same — the 1.14.0/1.18.0 adapter entries" }
+  - { name: gemini,      file: CHANGELOG.md,     reason: "same — the 1.30.0 Gemini CLI adapter entry" }
+  - { name: antigravity, file: CHANGELOG.md,     reason: "same — the 1.32.0 Google Antigravity adapter entry" }
