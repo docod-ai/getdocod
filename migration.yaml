@@ -718,6 +718,24 @@ migration:
   # RESOLVED — they stay on record. A deleted blocker is a blocker that comes back.
   # ---------------------------------------------------------------------------
   resolved:
+    - id: runtime-modularization-w3
+      was: minor
+      issue: |
+        After Waves 1–2 extracted the leaf layers and the nine independent
+        commands, `cmdVerify` still sat as a ~1,000-line monolithic function
+        inside `docod.mjs` mixing 19 distinct verification checks.
+      resolution: |
+        1.31.2 (Wave 3, closing the four-wave runtime plan): decomposed
+        `cmdVerify` into a deterministic 19-stage pipeline across eight modules
+        under `runtime/verify/` (`core.mjs`, `yaml-contracts.mjs`, `specs.mjs`,
+        `completeness.mjs`, `references.mjs`, `readings.mjs`,
+        `cross-artifact.mjs`, `index.mjs`), preserving the exact execution
+        sequence and shared `{ oks, warns, fails }` accumulators for
+        byte-identical output and line ordering. `docod.mjs` dropped from
+        1,185 to 184 lines (thin CLI dispatcher + identical re-exports of every
+        runtime symbol). Verified by `tests/run-all.sh` and byte-for-byte
+        differential comparison against v1.31.1 across all 19 verify stages.
+
     - id: runtime-modularization-w2
       was: minor
       issue: |

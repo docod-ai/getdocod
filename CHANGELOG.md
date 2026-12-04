@@ -5,6 +5,44 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.31.2] — 2026-12-04
+
+Wave 3 runtime modularization — decomposing `cmdVerify` (~1,000 lines) into a
+strictly ordered 19-stage pipeline under `runtime/verify/`, reducing
+`docod.mjs` from 1,185 to 184 lines (thin CLI entrypoint + re-exports) with
+zero behavioral or line-order changes:
+
+- **`runtime/verify/core.mjs`**: `checkCore` (YAML/frontmatter parse, status
+  machine, approvable content hash, approval hash match, artifact registry,
+  `produced_by`, per-task record pairing).
+- **`runtime/verify/yaml-contracts.mjs`**: `checkExternalQuestions`,
+  `checkBands`, `checkEvals`.
+- **`runtime/verify/specs.mjs`**: `checkTraceability`, `checkFrd` (scenario,
+  bounded-restriction, dimension census, provenance census, DIV ratification),
+  `checkEnforcementEdge`, `checkRefutationFloor`, `checkBenignPath`.
+- **`runtime/verify/completeness.mjs`**: `checkCompleteness` (section minimum,
+  incomplete-run `status` guard, kept frontmatter file promises).
+- **`runtime/verify/references.mjs`**: `checkAdrLinks` (undeclared +
+  superseded), `checkSupersededKeyAndProseHashes`, `checkAnchors` (live and
+  snapshot `file:line` fragments, governed-doc line citations and `Lnnn`).
+- **`runtime/verify/readings.mjs`**: `checkReadings`, `checkDecisionSources`,
+  `checkAbsoluteAbsence`.
+- **`runtime/verify/cross-artifact.mjs`**: `checkTaskCoverage`, `checkInputs`,
+  `checkAttributionMismatch`.
+- **`runtime/verify/index.mjs`**: `VERIFY_PIPELINE` (the 19 stages in exact
+  original sequence), `runVerifyChecks` (returns structured `{ oks, warns,
+  fails }`), and `cmdVerify`.
+- **`docod.mjs`**: trimmed from 1,185 to 184 lines (CLI option schema,
+  `parseCli`, `main`, `isMainModule`, and identical re-exports of every symbol
+  under `runtime/` and `runtime/verify/index.mjs`).
+- **Tests (`tests/runtime-modules.test.mjs`)**: recursive dependency-graph
+  check across all 23 `runtime/**/*.mjs` modules, strict re-export parity,
+  direct `VERIFY_PIPELINE`/`runVerifyChecks` coverage, and installer verification
+  of `status`, `report`, and `verify` under `rsync` and
+  `DOCOD_INSTALL_FORCE_TAR=1`.
+
+specVersion → 1.31.2 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.31.1] — 2026-12-04
 
 Wave 2 runtime modularization — extracting the nine independent command

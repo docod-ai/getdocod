@@ -22,6 +22,7 @@ import * as rQuestion from "../runtime/question.mjs";
 import * as rObserve from "../runtime/observe.mjs";
 import * as rRebless from "../runtime/rebless.mjs";
 import * as rReport from "../runtime/report.mjs";
+import * as rVerify from "../runtime/verify/index.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -45,6 +46,18 @@ const COMMAND_MODULES = [
   ["runtime/observe.mjs", rObserve],
   ["runtime/rebless.mjs", rRebless],
   ["runtime/report.mjs", rReport],
+  ["runtime/verify/index.mjs", rVerify],
+];
+
+const VERIFY_SUBMODULES = [
+  "verify/core.mjs",
+  "verify/yaml-contracts.mjs",
+  "verify/specs.mjs",
+  "verify/completeness.mjs",
+  "verify/references.mjs",
+  "verify/readings.mjs",
+  "verify/cross-artifact.mjs",
+  "verify/index.mjs",
 ];
 
 test("module parity: docod.mjs re-exports every runtime/* symbol identically", () => {
@@ -55,12 +68,24 @@ test("module parity: docod.mjs re-exports every runtime/* symbol identically", (
   }
 });
 
-test("runtime dependency graph: acyclic, no upward imports to docod.mjs, no cross-command imports", () => {
-  const leafSet = new Set(LEAF_MODULES.map(([n]) => path.basename(n)));
-  const cmdSet = new Set(COMMAND_MODULES.map(([n]) => path.basename(n)));
+test("runtime dependency graph: acyclic, no upward imports to docod.mjs, clean layering", () => {
+  const leafSet = new Set(LEAF_MODULES.map(([n]) => n.slice("runtime/".length)));
+  const topCmdSet = new Set(
+    COMMAND_MODULES.map(([n]) => n.slice("runtime/".length)).filter((n) => !n.includes("/"))
+  );
+  const verifySet = new Set(VERIFY_SUBMODULES);
   const runtimeDir = path.join(ROOT, "runtime");
-  const files = fs.readdirSync(runtimeDir).filter((f) => f.endsWith(".mjs")).sort();
-  assert.deepEqual(files, [...leafSet, ...cmdSet].sort(), "every runtime/*.mjs must be accounted for in module tests");
+  const walkMjs = (dir, prefix = "") => {
+    const out = [];
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) out.push(...walkMjs(path.join(dir, ent.name), rel));
+      else if (ent.isFile() && ent.name.endsWith(".mjs")) out.push(rel);
+    }
+    return out;
+  };
+  const files = walkMjs(runtimeDir).sort();
+  assert.deepEqual(files, [...leafSet, ...topCmdSet, ...verifySet].sort(), "every runtime/**/*.mjs must be accounted for in module tests");
 
   const graph = new Map();
   for (const f of files) {
@@ -69,12 +94,15 @@ test("runtime dependency graph: acyclic, no upward imports to docod.mjs, no cros
     for (const m of src.matchAll(/from\s+["']([^"']+)["']/g)) {
       const spec = m[1];
       assert.ok(!spec.includes("docod.mjs"), `${f} must not import docod.mjs (${spec})`);
-      if (spec.startsWith("./")) {
-        const target = spec.slice(2);
-        if (cmdSet.has(f)) {
-          assert.ok(leafSet.has(target), `command module ${f} must only import leaf modules, not ${target}`);
+      if (spec.startsWith(".")) {
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(f), spec));
+        if (topCmdSet.has(f)) {
+          assert.ok(leafSet.has(resolved), `command module ${f} must only import leaf modules, not ${resolved}`);
+        } else if (verifySet.has(f) && f !== "verify/index.mjs") {
+          const allowed = leafSet.has(resolved) || (f === "verify/yaml-contracts.mjs" && resolved === "observe.mjs");
+          assert.ok(allowed, `verify checker ${f} has disallowed import ${resolved}`);
         }
-        deps.push(target);
+        deps.push(resolved);
       }
     }
     graph.set(f, deps);
@@ -296,8 +324,76 @@ test("runtime/observe.mjs & runtime/question.mjs: helpers work directly from ext
   assert.deepEqual(rQuestion.parseQueueOrDie("q.yaml", "- id: EQ-01\n  state: open\n", "append"), [{ id: "EQ-01", state: "open" }]);
 });
 
-test("installer ships runtime/*.mjs in both rsync and tar fallback modes and report writes to .docod/report.html", () => {
-  const expectedFiles = [...LEAF_MODULES, ...COMMAND_MODULES].map(([n]) => path.basename(n));
+test("runtime/verify/index.mjs: VERIFY_PIPELINE has 19 ordered stages and runVerifyChecks returns structured results", () => {
+  assert.equal(rVerify.VERIFY_PIPELINE.length, 19);
+  assert.deepEqual(
+    rVerify.VERIFY_PIPELINE.map((fn) => fn.name),
+    [
+      "checkCore",
+      "checkExternalQuestions",
+      "checkBands",
+      "checkEvals",
+      "checkTraceability",
+      "checkFrd",
+      "checkEnforcementEdge",
+      "checkRefutationFloor",
+      "checkBenignPath",
+      "checkCompleteness",
+      "checkAdrLinks",
+      "checkSupersededKeyAndProseHashes",
+      "checkAnchors",
+      "checkReadings",
+      "checkDecisionSources",
+      "checkAbsoluteAbsence",
+      "checkTaskCoverage",
+      "checkInputs",
+      "checkAttributionMismatch",
+    ]
+  );
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "docod-mod-verify-"));
+  try {
+    execFileSync("bash", [path.join(ROOT, "install.sh"), dir, "--adapter", "agents-1"], { stdio: "pipe" });
+    const doc = path.join(dir, "docs/product/prd.md");
+    fs.mkdirSync(path.dirname(doc), { recursive: true });
+    fs.writeFileSync(doc, [
+      "---",
+      "status: review",
+      "---",
+      "# PRD",
+      "## Problem",
+      "x",
+      "## Users",
+      "x",
+      "## Goals",
+      "x",
+      "## Non-goals",
+      "x",
+      "## Success metrics",
+      "x",
+      "## Constraints",
+      "x",
+      "## Risks",
+      "x",
+      "## Open questions",
+      "x",
+      "## Out of scope",
+      "x",
+    ].join("\n") + "\n");
+    const res = rVerify.runVerifyChecks(dir, doc);
+    assert.equal(res.selfKey, "prd");
+    assert.equal(res.fails.length, 0);
+    assert.ok(res.oks.some((s) => s.includes("frontmatter parses")));
+    assert.ok(res.oks.some((s) => s.includes("registered artifact: prd")));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("installer ships runtime/**/*.mjs in both rsync and tar fallback modes and runs status, report, verify", () => {
+  const expectedFiles = [
+    ...LEAF_MODULES.map(([n]) => n.slice("runtime/".length)),
+    ...COMMAND_MODULES.map(([n]) => n.slice("runtime/".length)).filter((n) => !n.includes("/")),
+    ...VERIFY_SUBMODULES,
+  ];
   for (const forceTar of ["0", "1"]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `docod-mod-inst-${forceTar}-`));
     try {
@@ -314,6 +410,12 @@ test("installer ships runtime/*.mjs in both rsync and tar fallback modes and rep
       assert.equal(rep.status, 0, rep.stderr);
       assert.ok(fs.existsSync(path.join(dir, ".docod", "report.html")), "report must write .docod/report.html at bundle root");
       assert.ok(!fs.existsSync(path.join(dir, ".docod", "runtime", "report.html")), "report must not write inside .docod/runtime/");
+      const prd = path.join(dir, "docs/product/prd.md");
+      fs.mkdirSync(path.dirname(prd), { recursive: true });
+      fs.writeFileSync(prd, "---\nstatus: review\n---\n# PRD\n## 1\n## 2\n## 3\n## 4\n## 5\n## 6\n## 7\n## 8\n## 9\n");
+      const ver = spawnSync(process.execPath, [".docod/docod.mjs", "verify", "docs/product/prd.md"], { cwd: dir, encoding: "utf-8" });
+      assert.equal(ver.status, 0, ver.stdout + ver.stderr);
+      assert.match(ver.stdout, /VERIFY OK/);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });
