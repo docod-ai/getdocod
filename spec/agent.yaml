@@ -1,4 +1,4 @@
-specVersion: "1.29.0"
+specVersion: "1.29.1"
 
 # =============================================================================
 # LAYER 2 — WHAT AN AGENT IS  ·  NEUTRAL
@@ -551,12 +551,20 @@ readings_discipline: |
 
   THE MARK is `(<PREFIX>-A<n> · kind)` — the prefix is the one the artifact
   DECLARES in the registry (`reading_marks` in spec/artifacts.yaml: SD-A for
-  a system design, AC-A for a contract), numbered in order of birth, never
-  recycled — and it stands for the sentence, the paragraph or the block it
-  closes. A mark of another artifact's prefix, in a parenthesis, is a
-  citation of that document's reading: a source, never this document's to
-  confirm. Ownership is declared, never inferred from which prefix appears
-  most. The KIND follows the `·` and nothing else declares it, never
+  a system design, AC-A for a contract, DD-A for a data design, SEC-A for a
+  security design, DR-A for a design review), numbered in order of birth,
+  never recycled — and it stands for the sentence, the paragraph or the
+  block it closes. A mark of another artifact's prefix, in a parenthesis, is
+  a citation of that document's reading: a source, never this document's to
+  confirm. Ownership is declared and NEVER inferred: an artifact that writes
+  readings declares its prefix first; a mark whose prefix nobody declares is
+  reported, counted for no one and confirmable by no one. And a RECORD of a
+  moment (a review, an impact report, an ADR) is observed, not chased: its
+  readings are counted and shown, never demanded of the human afterwards.
+  The registry holds the METHOD's prefixes and is the same for every
+  project; a project whose older documents used a prefix of their own
+  declares it in its docod.yaml (`reading_marks: { <artifact>: [<prefix>] }`)
+  — the runtime assumes nothing about any project in particular. The KIND follows the `·` and nothing else declares it, never
   translated:
     rule        the reading creates a rule somebody will have to follow
     restricts   it narrows what someone OUTSIDE this document may do — a

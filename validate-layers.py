@@ -456,6 +456,34 @@ def check_agents():
     print(f"  {'✗' if ERRORS else '✓'} declared skills resolve · used_by matches · every artifact has an owner and the owner confirms · sections mirror the owner's structure")
 
 
+def check_reading_marks():
+    """A reading's mark prefix names ONE artifact (registry: reading_marks).
+
+    The runtime decides whose a mark is by this declaration and nothing else;
+    a prefix declared twice would bring back the question the declaration
+    exists to end. Two inferences were tried before it (the prefix seen most,
+    then the one that remains) and both were wrong on real documents.
+    """
+    f = os.path.join(BASE, "spec", "artifacts.yaml")
+    arts = (yaml.safe_load(open(f, encoding="utf-8")) or {}).get("artifacts") or {}
+    seen = {}
+    for key, a in arts.items():
+        marks = (a or {}).get("reading_marks") or []
+        if not isinstance(marks, list):
+            ERRORS.append(f"[spec/artifacts.yaml] {key}.reading_marks must be a list of prefixes")
+            continue
+        for px in marks:
+            px = str(px)
+            # the registry holds the METHOD's grammar only: <PREFIX>-A. A prefix
+            # outside it is one project's history and lives in that project's
+            # docod.yaml — the shared registry knows no project
+            if not re.match(r"^[A-Z]{2,6}-A$", px):
+                ERRORS.append(f"[spec/artifacts.yaml] {key}.reading_marks: '{px}' is not the method's mark grammar (<PREFIX>-A, e.g. SD-A); a project-specific prefix belongs in that project's docod.yaml")
+            if px in seen:
+                ERRORS.append(f"[spec/artifacts.yaml] reading mark prefix '{px}' is declared by both '{seen[px]}' and '{key}' — a prefix names one artifact")
+            seen[px] = key
+
+
 def check_conductor():
     """The conductor contract — the one NON-AGENT contract in the bundle.
 
@@ -708,6 +736,7 @@ def main():
             ERRORS.append("[spec/method.yaml] no stage feeds back into another — without a loop, DOCOD becomes waterfall")
 
     check_agents()
+    check_reading_marks()
     check_conductor()
     check_third_party_names()
     check_generated_refs()

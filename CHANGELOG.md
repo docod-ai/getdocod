@@ -5,6 +5,63 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.29.1] — 2026-12-04
+
+Whose mark it is: declared for every artifact that writes readings, and
+never inferred. First run of 1.29.0 on the project it was built for, read
+from the author's own terminal:
+
+- three ADRs and an impact report that only CITE a reading of the data
+  design or the security design ("the data design's proposal (DD-A92)")
+  were told they had readings of their own awaiting the human — and
+  `confirm` would have recorded them under the wrong document;
+- two design reviews were refused outright for carrying "two prefixes":
+  the reviewer's own marks and the marks of the document under review.
+
+One cause. 1.29.0 declared the prefix of two artifacts (system-design,
+api-contract) and kept an inference for the rest: "an artifact that
+declares none owns the single prefix that remains". The project's data
+design, security design and design reviews all write readings.
+
+Fixed: `reading_marks` declared for data-design (DD-A), security-design
+(SEC-A) and design-review (DR-A). And no inference is left: a document's
+own readings are the marks of the prefix its artifact declares, a mark of
+a prefix another artifact declares is a citation, and a mark of a prefix
+NOBODY declares is reported as that — counted for no one, confirmable by
+no one, with the place to declare it. `confirm` on a range of a prefix the
+document has no mark of is refused by name. validate-layers checks that a
+prefix is declared by one artifact only.
+
+Changed: the runtime knows no project. 1.29.0 read a bare `(AC-nn)` in any
+api-contract as a reading's mark, because one field project's older
+contracts wrote theirs that way — and every other project whose contract
+cites an acceptance criterion as `(AC-12)` would have been told it had an
+unconfirmed agent reading. The shared registry now holds the method's
+grammar only (`<PREFIX>-A`, checked by validate-layers); a project whose
+documents predate it declares its own prefix in ITS `docod.yaml`:
+
+    reading_marks:
+      api-contract: [AC-]
+
+merged on load, with the same one-prefix-one-artifact rule. A project that
+declares nothing gets the method and nothing else. The messages for a mark
+of an undeclared prefix point at that file and say why — the first draft
+of this release told the user to edit the installed registry, the one file
+it had just declared to know no project and which the next install
+overwrites (the verifying agent's catch).
+
+Changed: a record of a moment is observed, never chased. A design review,
+an impact report or an ADR is a snapshot: its readings are counted and
+shown (`agent readings: … — a record of a moment: observed, not chased`),
+with no warning and no place in approve's attention list. Asking the human
+today to confirm a hundred sentences of four past reviews is the weight
+this line of releases exists to remove. `confirm` still works on a record.
+
+`tests/verify-readings.sh` carries these shapes; the committed 1.29.0
+fails the new assertions.
+
+specVersion → 1.29.1 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.29.0] — 2026-12-01
 
 The agent's readings — the first item of the gate-economy plan, built from

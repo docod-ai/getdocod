@@ -156,7 +156,7 @@ echo "   ✓ bundle → .docod/"
 # ── 2. the instance (the user's; never overwrite)
 if [ ! -f "$TARGET/docod.yaml" ]; then
   cat > "$TARGET/docod.yaml" <<YAML
-specVersion: "1.29.0"
+specVersion: "1.29.1"
 
 # DOCOD INSTANCE — layer 4. This file is YOURS: the installer never overwrites
 # it. Adjust topology and targets to the shape of your repo.
@@ -189,6 +189,13 @@ targets:
     path: .
     stack: []          # the stack is yours; the bundle does not know it
     tasksRoot: tasks/
+
+# Optional. Mark prefixes of the agents' readings that are THIS project's own,
+# beyond the ones the method declares per artifact (.docod/spec/artifacts.yaml,
+# reading_marks). For documents written before the grammar, with a prefix of
+# their own. A prefix names one artifact.
+# reading_marks:
+#   api-contract: [AC-]
 YAML
   echo "   ✓ instance → docod.yaml (new)"
 else

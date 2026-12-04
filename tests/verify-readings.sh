@@ -132,12 +132,26 @@ Per the design (SD-A10), (SD-A11), (SD-A12) and (SD-A13), the queue is shared.
 The envelope is versioned (AC-A02, the reading of ADR-3 was kept).
 EOF
 out="$(D verify docs/design/api-contract.md)"
-has   "the contract's own marks"      "$out" "agent readings: 2 mark(s) — 0 confirmed · 0 rewritten since confirmation · 2 never confirmed (2 unclassified)"
-has   "its own mark is listed"        "$out" "NEVER confirmed by the human — AC-01, AC-A02"
+# the runtime knows no project: a bare (AC-01) is anybody's acceptance
+# criterion until THIS project says it is a reading's mark
+has   "the method's grammar only"     "$out" "agent readings: 1 mark(s) — 0 confirmed · 0 rewritten since confirmation · 1 never confirmed (1 unclassified)"
+has   "the canonical mark is listed"  "$out" "NEVER confirmed by the human — AC-A02"
+hasnt "a bare AC is not a reading"    "$out" "AC-01"
 hasnt "a citation is not a reading"   "$out" "SD-A1"
 out="$(D confirm docs/design/api-contract.md --marks SD-A10 --by owner)"
 has   "a citation is not confirmable" "$out" "not a mark of this document: SD-A10"
-# an artifact that declares no prefix: another artifact's prefix is a citation…
+# the project declares its own prefix, in its own file
+printf '\nreading_marks:\n  api-contract: [AC-]\n' >> docod.yaml
+out="$(D verify docs/design/api-contract.md)"
+has   "the project's prefix is read"  "$out" "agent readings: 2 mark(s) — 0 confirmed · 0 rewritten since confirmation · 2 never confirmed (2 unclassified)"
+has   "its own mark is listed"        "$out" "NEVER confirmed by the human — AC-01, AC-A02"
+# …and cannot take a prefix that names another artifact
+cp docod.yaml docod.yaml.keep
+printf '  data-design: [SD-A]\n' >> docod.yaml
+out="$(D verify docs/design/api-contract.md)"
+has   "a prefix names one artifact"   "$out" "prefix 'SD-A' declared for 'data-design' already belongs to 'system-design'"
+mv docod.yaml.keep docod.yaml
+# the data design: its own prefix is declared too, the design's marks are citations
 cat > docs/design/data-design.md <<'EOF'
 ---
 status: review
@@ -149,14 +163,62 @@ One table per module. (DD-A01 · rule)
 As the design says (SD-A10) and (SD-A11), the queue is shared.
 EOF
 out="$(D verify docs/design/data-design.md)"
-has   "undeclared, one prefix left"   "$out" "agent readings: 1 mark(s) — 0 confirmed · 0 rewritten since confirmation · 1 never confirmed (1 rule)"
-# …and with two prefixes nobody declares, the machine does not choose
+has   "the data design's own mark"    "$out" "agent readings: 1 mark(s) — 0 confirmed · 0 rewritten since confirmation · 1 never confirmed (1 rule)"
+# a prefix NOBODY declares is said, counted for no one, and confirmable by no one
 printf 'Indexes follow the queries. (XX-A01)\nAnd the keys. (XX-A02)\n' >> docs/design/data-design.md
 out="$(D verify docs/design/data-design.md)"
-has   "ambiguity is said, not guessed" "$out" "carries marks of 2 prefixes (XX-A: 2, DD-A: 1)"
-hasnt "and nothing is counted"        "$out" "agent readings:"
+has   "an undeclared prefix is named" "$out" "2 mark(s) carry a prefix NO artifact declares (XX-A: 2)"
+# the way out is the PROJECT's file — never the installed registry, which the
+# next install overwrites and which knows no project
+has   "the way out is docod.yaml"     "$out" "declare the prefix in THIS project's docod.yaml — \`reading_marks: { data-design: \[XX-A\] }\`"
+hasnt "never the shared registry"     "$out" "in spec/artifacts.yaml"
+has   "the declared one still counts" "$out" "agent readings: 1 mark(s)"
 out="$(D confirm docs/design/data-design.md --marks XX-A01..XX-A02 --by owner)"
-has   "confirm refuses to guess"      "$out" "will not guess"
+has   "confirm does not guess"        "$out" "not a mark of this document: XX-A01..XX-A02"
+
+# ── documents that only CITE a reading have none of their own ───────────────
+# (first run on a real project: three ADRs and an impact report that cite a
+#  data-design or security-design mark were listed as having pending readings)
+mkdir -p docs/decisions/adr docs/quality/design-review
+cat > docs/decisions/adr/0019-primary-key-type.md <<'EOF'
+---
+status: review
+---
+# ADR-0019 — Primary key type
+
+## Context / Motivation
+The data design chose the key per table (DD-A29).
+## Decision
+x
+## Alternatives Considered
+x
+## Consequences
+x
+## Review conditions
+x
+## References
+x
+EOF
+out="$(D verify docs/decisions/adr/0019-primary-key-type.md)"
+hasnt "an ADR that cites has none"    "$out" "agent readings"
+hasnt "and nothing to warn"           "$out" "readings:"
+
+# ── a review is a record: its own readings are observed, never chased ───────
+cat > docs/quality/design-review/data-design-2026-01-01.md <<'EOF'
+---
+status: review
+verdict: approved
+---
+# Design review — data design
+
+## Verdict
+The model holds. (DR-A01)
+The table per module (DD-A01) is consistent with the boundary. (DR-A02)
+EOF
+out="$(D verify docs/quality/design-review/data-design-2026-01-01.md)"
+has   "a record's readings are seen"  "$out" "agent readings: 2 mark(s) — 0 confirmed · 0 rewritten since confirmation · 2 never confirmed (2 unclassified) — a record of a moment: observed, not chased"
+hasnt "and not chased"                "$out" "NEVER confirmed by the human"
+hasnt "the reviewed doc's mark"       "$out" "DD-A"
 
 # ── the stamp is told what it covers ─────────────────────────────────────────
 out="$(D approve docs/design/system-design.md --by owner)"

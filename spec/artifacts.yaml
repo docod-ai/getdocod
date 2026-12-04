@@ -1,4 +1,4 @@
-specVersion: "1.29.0"
+specVersion: "1.29.1"
 
 # =============================================================================
 # LAYER 2 — ARTIFACT REGISTRY  ·  NEUTRAL
@@ -433,6 +433,7 @@ artifacts:
   security-design:
     stage: orchestrate
     owner: security-design
+    reading_marks: [SEC-A]     # (SEC-A04 · kind)
     delivers: "THIS system's threat model: attack surface, cryptography, keys, controls per boundary"
     scope: [project, target]
     path:
@@ -532,6 +533,7 @@ artifacts:
   data-design:
     stage: orchestrate
     owner: data-design
+    reading_marks: [DD-A]     # (DD-A29 · kind)
     delivers: "Model, schema, indexes, consistency, migration with rollback, retention and privacy"
     scope: [project, target]
     path:
@@ -558,7 +560,7 @@ artifacts:
   api-contract:
     stage: orchestrate
     owner: api-contract
-    reading_marks: [AC-A, AC-]   # canonical (AC-A12 · kind); the bare AC-nn of contracts written before 1.29.0 is read too
+    reading_marks: [AC-A]     # (AC-A12 · kind). A project whose older contracts used another prefix declares it in ITS docod.yaml (reading_marks), never here
     delivers: "The contract between components: endpoint, event, payload, error, idempotency, versioning"
     scope: [project, target]
     path:
@@ -653,6 +655,7 @@ artifacts:
     stage: confirm
     lineage: snapshot
     owner: design-review
+    reading_marks: [DR-A]     # (DR-A07 · kind) — the reviewer's own readings; a record, observed and never chased
     delivers: "Verdict on the design's conformance with ADRs, requirements, boundaries and guidelines"
     scope: [project, ws, target]
     path:

@@ -136,6 +136,28 @@ function loadModel(root) {
   const inst = yload(fs.readFileSync(instF, "utf-8"));
   const specDir = path.normalize(path.join(root, inst?.project?.spec || "./spec/"));
   const arts = yload(fs.readFileSync(path.join(specDir, "artifacts.yaml"), "utf-8")).artifacts;
+  // A PROJECT'S OWN MARK PREFIXES (1.29.1). The registry declares the prefix
+  // of each artifact's readings and is the same for every project. A project
+  // that wrote documents before the grammar, with a prefix of its own, says so
+  // in ITS docod.yaml — `reading_marks: { api-contract: [AC-] }` — and the
+  // runtime knows nothing about any project in particular. 1.29.0 carried one
+  // project's legacy prefix in the shared registry: every other project whose
+  // contract cites an acceptance criterion as `(AC-12)` would have been told
+  // it had an unconfirmed agent reading. Merged here, once, so every reader
+  // sees one list; a prefix still names ONE artifact, checked on load.
+  if (inst?.reading_marks != null) {
+    if (typeof inst.reading_marks !== "object" || Array.isArray(inst.reading_marks))
+      die("✗ docod.yaml reading_marks: expected a map of artifact → list of prefixes, e.g. reading_marks: { api-contract: [AC-] }");
+    for (const [k, list] of Object.entries(inst.reading_marks)) {
+      if (!arts[k]) die(`✗ docod.yaml reading_marks: '${k}' is not an artifact of the registry`);
+      for (const px of [].concat(list ?? []).map(String)) {
+        if (!/^[A-Z]{2,6}-A?$/.test(px)) die(`✗ docod.yaml reading_marks: '${px}' is not a mark prefix (letters, a dash, optionally the A: SD-A, AC-)`);
+        const holder = Object.entries(arts).find(([k2, a]) => k2 !== k && [].concat(a?.reading_marks ?? []).map(String).includes(px));
+        if (holder) die(`✗ docod.yaml reading_marks: prefix '${px}' declared for '${k}' already belongs to '${holder[0]}' — a prefix names one artifact`);
+        arts[k].reading_marks = [...new Set([...[].concat(arts[k].reading_marks ?? []).map(String), px])];
+      }
+    }
+  }
   const agents = {};
   for (const f of globq(path.join(path.dirname(specDir), "agents", "*.md"))) {
     const [d] = readFrontmatter(f);
@@ -1103,7 +1125,7 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
   // first. Printed, never blocking — the same rule as the provenance census.
   if (selfKey) {
     const rs = readingsState(root, inst, caminho, readFrontmatter(caminho)[1], selfKey, arts);
-    if (!rs.broken && rs.attention.length) {
+    if (!rs.broken && rs.attention.length && selfArt?.lineage !== "snapshot") {
       console.log(`ℹ this document carries ${rs.attention.length} agent reading(s) you have not confirmed as written (${rs.rewritten.length} rewritten since you did, ${rs.pending.length} never): ${rs.attention.slice(0, 12).map(rs.tag).join(", ")}${rs.attention.length > 12 ? ", …" : ""}.`);
       console.log(`  The stamp makes them yours. To confirm them one by one first: docod.mjs confirm ${path.relative(root, caminho)} --marks <ids> --by ${by}`);
     }
@@ -1203,8 +1225,8 @@ const RISKY_KINDS = new Set(["rule", "restricts", "interprets"]);
 
 function markPrefixes(selfKey, arts) {
   // WHOSE MARK IS IT — declared, never guessed. The registry names the mark
-  // prefix of each artifact (`reading_marks`, the first one canonical, the
-  // rest read for documents written before the grammar). The first draft
+  // prefix of each artifact (`reading_marks`); a project adds its own in
+  // docod.yaml (merged by loadModel). The first draft
   // decided ownership by MAJORITY — the prefix seen most often in the body —
   // and the verifying agent broke it with five lines: a contract with one
   // reading of its own that cites four of the system design's lost its own
@@ -1220,9 +1242,10 @@ function markPrefixes(selfKey, arts) {
 function markRx(selfKey, arts) {
   // `<PREFIX>-A<n>` is the grammar: the A is what tells a reading's mark from
   // every other id in a parenthesis (RF-006, COMP-03, DR-001 are SOURCES).
-  // Plus the prefixes this artifact declares in the registry — the field's
-  // contract wrote a bare `AC-nn`, read there and only there: in an frd
-  // `AC-01` would be anybody's acceptance criterion.
+  // Plus the prefixes this artifact declares — in the registry, or in the
+  // project's own docod.yaml for a prefix that is that project's alone (a
+  // bare `AC-nn` in one field contract; anywhere else `AC-01` is anybody's
+  // acceptance criterion, and the runtime does not assume otherwise).
   const esc = (x) => x.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
   const alts = [String.raw`[A-Z]{2,6}-A\d{1,4}`, ...markPrefixes(selfKey, arts).own.map(x => esc(x) + String.raw`\d{1,4}`)];
   return new RegExp(String.raw`\(((?:` + alts.join("|") + String.raw`))\b([^()]*)\)`, "g");
@@ -1297,26 +1320,29 @@ function readingMarks(body, selfKey, arts) {
       marks.set(id, cur);
     }
   });
-  // A document's OWN readings carry the prefix its artifact declares in the
-  // registry. Any other mark in a parenthesis is a CITATION of another
-  // document's reading — a source, confirmed (or not) over there, never this
-  // document's to confirm. For an artifact that declares no prefix: a prefix
-  // another artifact declares is a citation; if exactly one prefix remains it
-  // is this document's; if several remain the machine does NOT choose — it
-  // says so, counts none, and `confirm` refuses, because a wrong guess here
-  // writes a confirmation into the log under the wrong document.
+  // A document's OWN readings carry the prefix its artifact DECLARES in the
+  // registry — and nothing else is ever its own. A mark of a prefix another
+  // artifact declares is a CITATION of that document's reading: a source,
+  // confirmed (or not) over there. A mark of a prefix NOBODY declares is
+  // reported as that, counted for no one and confirmable by no one.
+  // There is no inference left. 1.29.0 kept one — "an artifact that declares
+  // no prefix owns the single prefix that remains" — and the first run on the
+  // real project it was built for showed it wrong four times in one listing:
+  // three ADRs and an impact report that merely CITE a data-design or a
+  // security-design reading were told they had readings of their own awaiting
+  // the human, and `confirm` would have recorded them there; two reviews
+  // were refused as ambiguous for citing the document they review.
   const prefixOf = (id) => id.replace(/\d+$/, "");
   const { own, foreign } = markPrefixes(selfKey, arts);
-  let ambiguous = null;
-  if (own.length) { for (const id of [...marks.keys()]) if (!own.includes(prefixOf(id))) marks.delete(id); }
-  else {
-    for (const id of [...marks.keys()]) if (foreign.has(prefixOf(id))) marks.delete(id);
-    const tally = new Map();
-    for (const [id, m] of marks) tally.set(prefixOf(id), (tally.get(prefixOf(id)) ?? 0) + m.texts.length);
-    if (tally.size > 1) { ambiguous = [...tally.entries()].sort((a, b) => b[1] - a[1]); marks.clear(); }
+  const unknown = new Map();
+  for (const [id, m] of [...marks]) {
+    const px = prefixOf(id);
+    if (own.includes(px)) continue;
+    if (!foreign.has(px)) unknown.set(px, (unknown.get(px) ?? 0) + m.texts.length);
+    marks.delete(id);
   }
   for (const m of marks.values()) m.hash = sha16([...m.texts].sort().join("\n"));
-  marks.ambiguous = ambiguous;
+  marks.unknown = [...unknown.entries()].sort((a, b) => b[1] - a[1]);
   return marks;
 }
 
@@ -1351,7 +1377,7 @@ function loadConfirmations(root, inst, docPath) {
 function readingsState(root, inst, docPath, body, selfKey, arts) {
   const marks = readingMarks(body, selfKey, arts);
   const { out: conf, file, broken } = loadConfirmations(root, inst, docPath);
-  const st = { marks, file, broken, ambiguous: marks.ambiguous, confirmed: [], rewritten: [], pending: [], kinds: {} };
+  const st = { marks, file, broken, unknown: marks.unknown, confirmed: [], rewritten: [], pending: [], kinds: {} };
   for (const [id, m] of marks) {
     st.kinds[m.kind ?? "unclassified"] = (st.kinds[m.kind ?? "unclassified"] ?? 0) + 1;
     const c = conf.get(id);
@@ -1389,12 +1415,17 @@ function cmdConfirm(root, arquivo, opt) {
   if (!selfKey) die("✗ unregistered artifact — a reading is confirmed in a document the registry knows");
   const st = readingsState(root, inst, p, readFrontmatter(p)[1], selfKey, arts);
   if (st.broken) die(`✗ ${path.relative(root, st.file)} does not parse (${st.broken}) — nothing was written; a log that does not parse is repaired by hand, never appended to`);
-  if (st.ambiguous) die(`✗ ${arquivo} carries marks of ${st.ambiguous.length} prefixes (${st.ambiguous.map(([x, n]) => `${x}: ${n}`).join(", ")}) and its artifact '${selfKey}' declares none in the registry (reading_marks) — the machine will not guess which are this document's readings and which cite another's. Nothing was written`);
+  if (!st.marks.size && st.unknown.length)
+    die(`✗ ${arquivo} carries marks of a prefix no artifact declares (${st.unknown.map(([x, n]) => `${x}: ${n}`).join(", ")}) and none of a prefix declared for '${selfKey}' — the machine does not guess whose they are. If they are this document's readings, declare the prefix in THIS project's docod.yaml (reading_marks: { ${selfKey}: [${st.unknown[0][0]}] }). Nothing was written`);
   if (!st.marks.size) die(`✗ no reading marks in ${arquivo} — nothing to confirm (the mark is \`(XX-Ann)\` closing the sentence that is the agent's reading)`);
   const named = new Set(), ranged = new Set(), unknown = [];
   for (const tok of spec.split(",").map(s => s.trim()).filter(Boolean)) {
     const r = /^(.+?)(\d+)\.\.(?:\1)?(\d+)$/.exec(tok);
-    if (r) { for (let n = +r[2]; n <= +r[3]; n++) for (const id of st.marks.keys()) { const mm = /^(.+?)(\d+)$/.exec(id); if (mm && mm[1] === r[1] && +mm[2] === n) ranged.add(id); } }
+    if (r) {
+      const before = ranged.size;
+      for (let n = +r[2]; n <= +r[3]; n++) for (const id of st.marks.keys()) { const mm = /^(.+?)(\d+)$/.exec(id); if (mm && mm[1] === r[1] && +mm[2] === n) ranged.add(id); }
+      if (ranged.size === before && ![...st.marks.keys()].some(id => id.startsWith(r[1]))) unknown.push(tok);   // a range of a prefix this document has no mark of
+    }
     else if (st.marks.has(tok)) named.add(tok);
     else unknown.push(tok);
   }
@@ -2584,15 +2615,21 @@ function cmdVerify(root, file) {
   if (selfKey && p.endsWith(".md")) {
     const rs = readingsState(root, inst, p, body0, selfKey, arts);
     if (rs.broken) fails.push(`${path.relative(root, rs.file)} does not parse (${rs.broken}) — the confirmations of this document's readings cannot be read; possible LOSS, never "none confirmed"`);
-    else if (rs.ambiguous)
-      warns.push(`readings: this document carries marks of ${rs.ambiguous.length} prefixes (${rs.ambiguous.map(([x, n]) => `${x}: ${n}`).join(", ")}) and its artifact '${selfKey}' declares none in the registry (\`reading_marks\`) — the machine cannot tell this document's own readings from citations of another's, and does not guess: NONE is counted and \`confirm\` refuses. Declare the prefix in spec/artifacts.yaml`);
     else if (rs.marks.size) {
       const kinds = Object.entries(rs.kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k}`).join(" · ");
-      oks.push(`agent readings: ${rs.marks.size} mark(s) — ${rs.confirmed.length} confirmed · ${rs.rewritten.length} rewritten since confirmation · ${rs.pending.length} never confirmed (${kinds})`);
+      // A RECORD OF A MOMENT (a review, an impact report, an ADR) is observed,
+      // never chased: its readings were the reviewer's at the time, the record
+      // does not change, and asking the human today to confirm a hundred
+      // sentences of four past reviews is the bureaucracy this release exists
+      // to remove. Counted and shown; `confirm` still works if he wants it.
+      const record = selfArt?.lineage === "snapshot";
+      oks.push(`agent readings: ${rs.marks.size} mark(s) — ${rs.confirmed.length} confirmed · ${rs.rewritten.length} rewritten since confirmation · ${rs.pending.length} never confirmed (${kinds})` +
+        (record ? " — a record of a moment: observed, not chased" : ""));
       const cmd = `docod.mjs confirm ${path.relative(root, p)} --marks <ids> --by <who>`;
-      if (rs.rewritten.length)
+      if (record) { /* observed */ }
+      else if (rs.rewritten.length)
         warns.push(`readings: ${rs.rewritten.length} sentence(s) were REWRITTEN after the human confirmed them — ${rs.rewritten.slice(0, 10).map(rs.tag).join(", ")}${rs.rewritten.length > 10 ? ", …" : ""}. The confirmation was of the old wording; the new one awaits the human again (${cmd})`);
-      if (rs.pending.length) {
+      if (!record && rs.pending.length) {
         const risky = rs.pending.filter(id => RISKY_KINDS.has(rs.marks.get(id).kind));
         const first = [...risky, ...rs.pending.filter(id => !risky.includes(id))];
         warns.push(`readings: ${rs.pending.length} agent reading(s) NEVER confirmed by the human — ${first.slice(0, 10).map(rs.tag).join(", ")}${first.length > 10 ? ", …" : ""}` +
@@ -2601,6 +2638,11 @@ function cmdVerify(root, file) {
           (rs.confirmed.length + rs.rewritten.length === 0 ? " — and if these were confirmed before 1.29.0 and recorded in prose, one command with the range records them" : ""));
       }
     }
+  }
+  if (selfKey && p.endsWith(".md")) {
+    const un = readingMarks(body0, selfKey, arts).unknown;
+    if (un.length)
+      warns.push(`readings: ${un.reduce((n, [, c]) => n + c, 0)} mark(s) carry a prefix NO artifact declares (${un.map(([x, n]) => `${x}: ${n}`).join(", ")}) — counted for no one and confirmable by no one. If they are this document's own readings, declare the prefix in THIS project's docod.yaml — \`reading_marks: { ${selfKey}: [${un[0][0]}] }\`; if they cite another document's, declare it there for that artifact. Never in .docod/spec: that registry is the method's, the same for every project, and the next install overwrites it. The machine does not guess whose a mark is`);
   }
   // THE SOURCE A SENTENCE CITES EXISTS (1.29.0). The field closes a sentence
   // with the decisions-log key of the answer it rests on — (`frd-q04-persona`).

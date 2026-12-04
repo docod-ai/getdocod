@@ -778,6 +778,35 @@ migration:
         real documents shows what exists, not what can exist; the rule
         that decides whose something is must not be a statistic. Also: the
         kind is read only after the `·`.
+        AND AGAIN, 1.29.1, from the author's terminal on the real project
+        (2026-12-04): the replacement kept ONE inference — an artifact that
+        declares no prefix owns the single prefix that remains — and only
+        two artifacts declared. The project's data design (110 marks),
+        security design (27) and four design reviews (108, prefix DR-A)
+        all write readings: three ADRs and an impact report that merely
+        cite `(DD-A29)`, `(SEC-A04)`, `(DD-A92)` were listed as having
+        pending readings of their own, confirmable under the wrong
+        document; two reviews were refused for "two prefixes". The field
+        agent diagnosed it in the same terms the same day. Closed by
+        declaring the three prefixes and deleting the inference: own =
+        declared, foreign-declared = citation, undeclared = reported and
+        owned by no one; a validator keeps a prefix to one artifact.
+        Records of a moment are observed, never chased. The maintainer's
+        own grep, sent to the author to find what needed confirming, had
+        the same flaw (any file that MENTIONS a mark) — the question
+        "whose is this" was answered by pattern three times before it was
+        answered by declaration.
+        AND THE REGISTRY KNOWS NO PROJECT (same release, the author's
+        question before the commit: "o runtime é agnóstico de projetos
+        alheios, né"). 1.29.0 put one project's legacy prefix — the bare
+        `AC-` of its older contracts — in the shared registry, so EVERY
+        project's api-contract would read `(AC-12)`, anybody's acceptance
+        criterion, as an unconfirmed agent reading. Moved to the instance:
+        `reading_marks` in the project's own docod.yaml, merged on load;
+        the registry is held to the method's grammar by the validator. The
+        general form of the rule, for the next time a field shape is
+        adopted: what the method adopts goes in the spec; what is one
+        project's history goes in that project's instance file.
         NOT built, said: migration of the legacy
         prose register (the human re-confirms with one range per document
         — he did confirm them, and the command records the wording that
