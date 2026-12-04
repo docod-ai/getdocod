@@ -125,7 +125,7 @@ docod_validate_utf8() {
 
 [ -d "$TARGET" ] || { echo "✗ target does not exist: $TARGET"; exit 1; }
 TARGET="$(cd "$TARGET" && pwd)"
-[ "$TARGET" = "$(dirname "$BUNDLE")" ] && { echo "✗ the target is the bundle repo itself"; exit 1; }
+[ "$TARGET" = "$BUNDLE" ] && { echo "✗ the target is the bundle repo itself"; exit 1; }
 
 echo "── DOCOD install"
 echo "   bundle : $BUNDLE"
@@ -156,7 +156,7 @@ echo "   ✓ bundle → .docod/"
 # ── 2. the instance (the user's; never overwrite)
 if [ ! -f "$TARGET/docod.yaml" ]; then
   cat > "$TARGET/docod.yaml" <<YAML
-specVersion: "1.29.1"
+specVersion: "1.29.2"
 
 # DOCOD INSTANCE — layer 4. This file is YOURS: the installer never overwrites
 # it. Adjust topology and targets to the shape of your repo.
@@ -211,7 +211,7 @@ fi
 # The instance is the authority after creation. An explicit adapter may select
 # the initial materialization, but it never silently rewrites a preserved
 # instance — that file belongs to the user.
-ADAPTER="$(sed -n 's/^adapter: *//p' "$TARGET/docod.yaml" | head -1 | tr -d '"' | tr -d "'")"
+ADAPTER="$(sed -n 's/^adapter: *//p' "$TARGET/docod.yaml" | head -1 | sed 's/ *#.*$//; s/^["'"'"']//; s/["'"'"'] *$//; s/ *$//')"
 ADAPTER="${ADAPTER:-agents-1}"
 case "$ADAPTER" in
   claude-code|codex|agents-1) ;;
@@ -271,7 +271,9 @@ fi
 #      ADR-ledger episode). Policy: detect old layouts; MOVE only when the
 #      destination does not exist; anything ambiguous prints the exact manual
 #      recipe and continues. No state file: detection IS the state.
-DR="$(sed -n 's/^docsRoot: *//p' "$TARGET/docod.yaml" | head -1)"; DR="${DR:-docs/}"
+DR="$(sed -n 's/^docsRoot: *//p' "$TARGET/docod.yaml" | head -1 | sed 's/ *#.*$//; s/^["'"'"']//; s/["'"'"'] *$//; s/ *$//')"
+DR="${DR:-docs/}"
+case "$DR" in */) ;; *) DR="$DR/" ;; esac
 MIGRATED=""; MANUAL=""
 mig_mv() { # $1 old  $2 new
   if [ -e "$TARGET/$1" ] && [ ! -e "$TARGET/$2" ]; then
@@ -298,15 +300,21 @@ fi
 # depends on them. Completeness is the producer's judgment, never guessed
 # here: detection only, and the way out named (the owner agent delivers in
 # review). NEVER edited by the installer.
-TR="$(sed -n 's/^ *tasksRoot: *//p' "$TARGET/docod.yaml" | head -1)"; TR="${TR:-tasks/}"
+TRS=()
+while IFS= read -r tr_line; do
+  tr_val="$(printf '%s' "$tr_line" | sed 's/ *#.*$//; s/^["'"'"']//; s/["'"'"'] *$//; s/ *$//')"
+  [ -n "$tr_val" ] && TRS+=("$tr_val")
+done < <(sed -n 's/^ *tasksRoot: *//p' "$TARGET/docod.yaml")
+[ "${#TRS[@]}" -eq 0 ] && TRS=("tasks/")
+TR_DESC="${TRS[*]}"
 NDRAFT=0
-for d in "$TARGET/$DR" "$TARGET/$TR"; do
+for d in "$TARGET/$DR" "${TRS[@]/#/$TARGET/}"; do
   [ -d "$d" ] || continue
   n="$( { grep -rl --include='*.md' '^status: draft$' "$d" 2>/dev/null || true; } | wc -l | tr -d ' ')"
   NDRAFT=$((NDRAFT + n))
 done
 if [ "${NDRAFT:-0}" -gt 0 ]; then
-  MANUAL="$MANUAL\n     $NDRAFT document(s) in \`draft\` under $DR and $TR. Since 1.22.3 a draft satisfies no gate\n     and cannot be approved (it is incomplete by definition). If one is complete, its OWNER\n     agent delivers it in \`review\` (re-run it, or ask it to close the run); \`status\` names\n     what each blocks. Never hand-edit the stamp."
+  MANUAL="$MANUAL\n     $NDRAFT document(s) in \`draft\` under $DR and $TR_DESC. Since 1.22.3 a draft satisfies no gate\n     and cannot be approved (it is incomplete by definition). If one is complete, its OWNER\n     agent delivers it in \`review\` (re-run it, or ask it to close the run); \`status\` names\n     what each blocks. Never hand-edit the stamp."
 fi
 # M6 (1.25.0): a `superseded_approval` key written BY HAND into frontmatters —
 # the field preserving the approval hash the runtime used to discard on every
@@ -315,13 +323,13 @@ fi
 # rewritten here; the next approve through any door records the lineage, and
 # the hand key is deleted by its owner after that, never before.
 NHAND=0
-for d in "$TARGET/$DR" "$TARGET/$TR"; do
+for d in "$TARGET/$DR" "${TRS[@]/#/$TARGET/}"; do
   [ -d "$d" ] || continue
   n="$( { grep -rl --include='*.md' '^superseded_approval:' "$d" 2>/dev/null || true; } | wc -l | tr -d ' ')"
   NHAND=$((NHAND + n))
 done
 if [ "${NHAND:-0}" -gt 0 ]; then
-  MANUAL="$MANUAL\n     $NHAND document(s) carry a hand-written \`superseded_approval\` key under $DR and $TR. Since 1.25.0\n     every approve door records the approval it replaces in approval.previous, and \`verify\` names a\n     hash cited downstream as the superseded approval it came from. The key is read as-is; after the\n     next approve of each document records its own lineage, delete the hand key (a mirror kept by hand\n     is right until the day someone forgets it). Never edited here."
+  MANUAL="$MANUAL\n     $NHAND document(s) carry a hand-written \`superseded_approval\` key under $DR and $TR_DESC. Since 1.25.0\n     every approve door records the approval it replaces in approval.previous, and \`verify\` names a\n     hash cited downstream as the superseded approval it came from. The key is read as-is; after the\n     next approve of each document records its own lineage, delete the hand key (a mirror kept by hand\n     is right until the day someone forgets it). Never edited here."
 fi
 [ -n "$MIGRATED" ] && printf "   ✓ migrated old layout:%b\n" "$MIGRATED"
 [ -n "$MANUAL" ]   && printf "   ⚠ needs your hand (never guessed):%b\n" "$MANUAL"
@@ -386,7 +394,8 @@ for f in "$TARGET/.docod/agents"/*.md; do
   # frontmatter = up to the second ---
   fm="$(awk '/^---$/{c++; next} c==1{print} c>=2{exit}' "$f")"
   desc="$(printf '%s\n' "$fm" | sed -n 's/^description: *//p' | head -1 | sed 's/^"//; s/"$//')"
-  if [ "${#desc}" -gt 140 ]; then desc="${desc:0:140}"; desc="${desc% *}…"; fi
+  desc="$(docod_shorten_description "$desc" 140)"
+  desc="$(printf '%s' "$desc" | sed 's/\\/\\\\/g; s/"/\\"/g')"
   inter="$(printf '%s\n' "$fm" | grep -c '^interactive: true' || true)"
   actions="$(printf '%s\n' "$fm" | awk '/^  actions:$/{a=1; next} a && /^    [a-z_]+:$/{gsub(/[: ]/,""); print} a && /^  [a-z]/{exit}' | paste -sd'|' -)"
   if [ "$inter" -ge 1 ]; then
@@ -771,7 +780,16 @@ fi
 #      AGENTS.md is the literal-command fallback. We own ONLY our marked block.
 write_block() {
   f="$1"
-  [ -f "$f" ] && sed -i.docodbak '/<!-- docod:begin -->/,/<!-- docod:end -->/d' "$f" && rm -f "$f.docodbak"
+  if [ -f "$f" ]; then
+    if grep -q '<!-- docod:begin -->' "$f"; then
+      if grep -q '<!-- docod:end -->' "$f"; then
+        sed -i.docodbak '/<!-- docod:begin -->/,/<!-- docod:end -->/d' "$f" && rm -f "$f.docodbak"
+      else
+        echo "   ⚠ $f has <!-- docod:begin --> without <!-- docod:end --> — refusing to truncate user content; fix the markers and rerun" >&2
+        return 0
+      fi
+    fi
+  fi
   cat >> "$f" <<'DOCODBLOCK'
 <!-- docod:begin -->
 ## DOCOD — how to operate in this repo
@@ -819,11 +837,20 @@ else
   echo "   ✓ docod block → CLAUDE.md and AGENTS.md (existing files, only our block touched)"
 fi
 
-# ── 6. runtime: check, warn, never fail
+# ── 6. runtime: check (>= 18.3), warn, never fail
 if command -v node >/dev/null 2>&1; then
-  echo "   ✓ runtime ok (node $(node --version 2>/dev/null); yaml vendored — nothing to install)"
+  NODE_VER="$(node --version 2>/dev/null || true)"
+  NODE_RAW="${NODE_VER#v}"
+  NODE_MAJ="${NODE_RAW%%.*}"
+  NODE_REST="${NODE_RAW#*.}"
+  NODE_MIN="${NODE_REST%%.*}"
+  if [ -n "$NODE_MAJ" ] && [ -n "$NODE_MIN" ] && { [ "$NODE_MAJ" -gt 18 ] || { [ "$NODE_MAJ" -eq 18 ] && [ "$NODE_MIN" -ge 3 ]; }; } 2>/dev/null; then
+    echo "   ✓ runtime ok (node $NODE_VER; yaml vendored — nothing to install)"
+  else
+    echo "   ⚠ node ${NODE_VER:-unknown} is below the 18.3 floor required by docod.mjs — upgrade Node to >= 18.3"
+  fi
 else
-  echo "   ⚠ no node — the orchestration commands (status/approve/ws) stay manual until it is installed"
+  echo "   ⚠ no node — the orchestration commands (status/approve/ws) stay manual until Node >= 18.3 is installed"
 fi
 
 echo ""

@@ -26,7 +26,7 @@
  * a hand-maintained index would be the tenth occurrence of this project's
  * recurring failure.
  *
- * ZERO installation dependencies: runs on plain node (>=18); the YAML parser
+ * ZERO installation dependencies: runs on plain node (>=18.3); the YAML parser
  * is vendored in vendor/js-yaml.mjs (MIT — vendor/js-yaml.LICENSE). No python,
  * pip, npm install — nothing. Runs at the root of the user's project (where
  * the instance's docod.yaml lives).
@@ -34,6 +34,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { load as _yload, dump as _ydump, CORE_SCHEMA } from "./vendor/js-yaml.mjs";
 
@@ -64,16 +65,50 @@ function fmClose(raw) {
   return m ? m.index + (m[0].charCodeAt(0) === 13 ? 2 : 1) : -1;
 }
 
-function sha256Body(p) {
-  // Hash of the content EXCLUDING the frontmatter — same rule as staleness:
-  // touching status/approval must not invalidate the approval itself.
-  const raw = fs.readFileSync(p, "utf-8");
+function isFileSafe(p) {
+  try { return fs.statSync(p).isFile(); } catch { return false; }
+}
+
+function isDirSafe(p) {
+  try { return fs.statSync(p).isDirectory(); } catch { return false; }
+}
+
+function atomicWriteFileSync(p, content) {
+  // Follow symlinks to their real target so atomic rename never replaces a
+  // symlink with a regular file (leaving the real target untouched), and
+  // preserve the existing file's permission bits (e.g. 0o600 stays 0o600).
+  let target = p;
+  let mode = null;
+  try {
+    target = fs.realpathSync(p);
+    mode = fs.statSync(target).mode & 0o777;
+  } catch {
+    try {
+      if (fs.lstatSync(p).isSymbolicLink())
+        target = path.resolve(path.dirname(p), fs.readlinkSync(p));
+    } catch { /* brand-new regular file */ }
+  }
+  const dir = path.dirname(target);
+  const tmp = path.join(dir, `.${path.basename(target)}.docod-${process.pid}-${crypto.randomBytes(4).toString("hex")}.tmp`);
+  fs.writeFileSync(tmp, content, mode != null ? { mode } : undefined);
+  if (mode != null) { try { fs.chmodSync(tmp, mode); } catch { } }
+  try { fs.renameSync(tmp, target); }
+  catch (e) { try { fs.unlinkSync(tmp); } catch { } throw e; }
+}
+
+function sha256Text(raw) {
   let body = raw;
   if (raw.startsWith("---")) {
     const i2 = fmClose(raw);
     if (i2 >= 0) body = raw.slice(i2 + 3);
   }
   return "sha256:" + crypto.createHash("sha256").update(body, "utf-8").digest("hex").slice(0, 16);
+}
+
+function sha256Body(p) {
+  // Hash of the content EXCLUDING the frontmatter — same rule as staleness:
+  // touching status/approval must not invalidate the approval itself.
+  return sha256Text(fs.readFileSync(p, "utf-8"));
 }
 
 function readFrontmatter(p) {
@@ -95,7 +130,7 @@ function writeFrontmatter(p, fm) {
     const i2 = fmClose(raw);
     if (i2 >= 0) body = raw.slice(i2 + 3);
   }
-  fs.writeFileSync(p, "---\n" + ydump(fm, { sortKeys: false }) + "---" + body);
+  atomicWriteFileSync(p, "---\n" + ydump(fm, { sortKeys: false }) + "---" + body);
 }
 
 /* minimal home-grown glob: `*` within a segment and `**` for depth.
@@ -252,22 +287,31 @@ function taskSeq(file) {
 
 /* ─────────────────────────────────────────────────────────── derived state */
 
-function effectiveStatus(p) {
-  // The status that does NOT lie: approved only counts if the approval hash matches.
-  // Third element: the frontmatter's verdict, when one exists — the gate-limbo
-  // message needs it (see possibleActions), and re-reading the file there
-  // would be a second parse of the same frontmatter.
-  const [fm] = readFrontmatter(p);
+function effectiveStatusFrom(fm, bodyHash) {
   const st = fm.status || "draft";
   const ap = fm.approval;
   const verd = fm.verdict || null;
   if (st === "approved") {
     if (!ap || !ap.content_hash)
       return ["approved?", "⚠ approved with no approval record — who approved it?", verd];
-    if (ap.content_hash !== sha256Body(p))
+    if (ap.content_hash !== bodyHash)
       return ["review", `⚠ INVALID approval — content changed after the approve by ${ap.by ?? "?"} on ${ap.at ?? "?"}`, verd];
   }
   return [st, null, verd];
+}
+
+function effectiveStatus(p) {
+  // The status that does NOT lie: approved only counts if the approval hash matches.
+  // Third element: the frontmatter's verdict, when one exists — the gate-limbo
+  // message needs it (see possibleActions), and re-reading the file there
+  // would be a second parse of the same frontmatter.
+  const raw = fs.readFileSync(p, "utf-8");
+  let fm = {};
+  if (raw.startsWith("---")) {
+    const i2 = fmClose(raw);
+    if (i2 >= 0) { try { fm = yload(raw.slice(3, i2)) || {}; } catch { fm = {}; } }
+  }
+  return effectiveStatusFrom(fm, sha256Text(raw));
 }
 
 function wsRegistry(root, inst) {
@@ -287,7 +331,7 @@ function projectState(root, inst, arts, ws = null) {
     const itens = [];
     for (const a of findInstances(art, root, inst, ws)) {
       if (!(a.endsWith(".md") || a.endsWith(".yaml"))) continue;
-      if (!fs.statSync(a).isFile()) continue;
+      if (!isFileSafe(a)) continue;
       if (a.endsWith("workstreams.yaml")) continue;
       const [st, aviso, verd] = a.endsWith(".md") ? effectiveStatus(a) : ["—", null, null];
       itens.push([path.relative(root, a), st, aviso, verd]);
@@ -380,7 +424,7 @@ function cmdStatus(root, ws = null) {
   // a front on the filesystem NOT in the registry — a finding, not a front
   const registradas = new Set(Object.keys(wss));
   const noFs = new Set(globq(path.join(root, docsRoot(inst), "workstreams", "*"))
-    .filter(d => fs.statSync(d).isDirectory()).map(d => path.basename(d)));
+    .filter(d => isDirSafe(d)).map(d => path.basename(d)));
   const orfas = [...noFs].filter(k => !registradas.has(k)).sort();
 
   console.log(`\nARTIFACTS${alvoWs ? " · ws: " + alvoWs : ""}`);
@@ -430,7 +474,7 @@ function cmdStatus(root, ws = null) {
     for (const art of Object.values(arts)) {
       if (String(art.owner ?? "").startsWith("{")) continue;
       for (const f of findInstances(art, root, inst, "*")) {
-        if (!f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+        if (!f.endsWith(".md") || !isFileSafe(f)) continue;
         const rel = path.relative(root, f);
         if (seen.has(rel)) continue;
         seen.add(rel);
@@ -504,7 +548,7 @@ function cmdStatus(root, ws = null) {
   if (possiveis.length > 14) console.log(`  … and ${possiveis.length - 14} more`);
   if (travadas.length) {
     console.log("\nBLOCKED (and why):");
-    const ts = travadas.sort((a, b) => a[0] < b[0] ? -1 : 1);
+    const ts = travadas.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
     for (const [nome, duras] of ts.slice(0, 10)) console.log(`  ✗ ${nome} — missing ${duras.join("; ")}`);
     if (travadas.length > 10) console.log(`  … and ${travadas.length - 10} more`);
   }
@@ -613,6 +657,23 @@ function previousOf(ap) {
   // from, instead of "matches nothing" (verify's PROSE REFERENCES).
   if (!ap?.content_hash) return {};
   return { previous: { by: ap.by ?? "?", at: ap.at ?? "?", content_hash: ap.content_hash } };
+}
+
+function buildApprovalRecord(caminho, selfArt, { by, prevApproval, hash = null, envelope = null, extra = {} }) {
+  // SINGLE BUILDER for every approval door (approve, approve --correction,
+  // rebless). Born from the 1.25.0 rebless omission: building the approval
+  // object in three places let rebless drop `envelope`, breaking subsequent
+  // `approve --correction` calls on reblessed documents.
+  const h = hash ?? sha256Body(caminho);
+  const env = envelope ?? (selfArt ? computeEnvelope(caminho, selfArt) : null);
+  return {
+    by,
+    at: new Date().toISOString().slice(0, 10),
+    content_hash: h,
+    ...(env ? { envelope: env } : {}),
+    ...extra,
+    ...previousOf(prevApproval),
+  };
 }
 
 // The id grammars the frd checks read. RF is the functional requirement; DIV
@@ -863,7 +924,7 @@ function cmdWhere(root, id) {
   const files = [], seen = new Set();
   for (const [k, a] of Object.entries(arts))
     for (const f of findInstances(a, root, inst, "*")) {
-      if (seen.has(f) || !f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      if (seen.has(f) || !f.endsWith(".md") || !isFileSafe(f)) continue;
       seen.add(f);
       const raw = fs.readFileSync(f, "utf-8");
       // where the BODY starts: the frontmatter repeats ids as bookkeeping (the
@@ -961,7 +1022,7 @@ function repinDownstream(root, inst, arts, srcKey, oldHash, newHash) {
   for (const [, a] of Object.entries(arts)) {
     if (a.lineage === "snapshot" || a.format === "yaml") continue;
     for (const p of findInstances(a, root, inst, "*")) {
-      if (!p.endsWith(".md") || !fs.existsSync(p) || !fs.statSync(p).isFile()) continue; // the glob can match directories — projectState's guard, here too
+      if (!p.endsWith(".md") || !isFileSafe(p)) continue; // the glob can match directories — projectState's guard, here too
       const [fm] = readFrontmatter(p);
       if (!Array.isArray(fm.inputs)) continue;
       let touched = false;
@@ -991,7 +1052,7 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
   // producer (agent.yaml § write_order). 1.22.0–1.22.2 recorded such
   // approvals with from_status: draft; from here the door refuses, and the
   // human is pointed at the producer, never at the frontmatter.
-  if ((fm.status || "draft") === "draft" && !correction) {
+  if ((fm.status || "draft") === "draft") {
     console.log("✗ this document is in `draft` — by the method's definition its producer left it INCOMPLETE" +
       (fm.draft_reason ? ` (draft_reason: ${String(fm.draft_reason).replace(/\s+/g, " ").slice(0, 80)})` : " (no draft_reason recorded)") + ".");
     console.log("  Draft is not approved and nothing downstream may depend on it. If the document IS complete, its");
@@ -1059,11 +1120,11 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
     console.log(`ℹ correction confirmed INSIDE the envelope — structure, IDs, inputs and protected spine unchanged.`);
     console.log(`  Read the prose diff anyway (confirmation is yours, not the machine's): git log -p --since="${ap.at ?? ""}" -- ${rel}`);
     fm.status = "approved";
-    fm.approval = {
-      by, at: new Date().toISOString().slice(0, 10), content_hash: h0, envelope: cur,
-      correction: true, correction_reason: reason.trim(),
-      ...previousOf(ap),
-    };
+    delete fm.draft_reason;
+    fm.approval = buildApprovalRecord(caminho, selfArt, {
+      by, prevApproval: ap, hash: h0, envelope: cur,
+      extra: { correction: true, correction_reason: reason.trim() },
+    });
     writeFrontmatter(caminho, fm);
     console.log(`✓ corrected & re-approved by ${by} · ${h0} — recorded as CORRECTION (confirmed, not re-reviewed)`);
     repinDownstream(root, inst, arts, selfKey, ap.content_hash, h0);
@@ -1086,8 +1147,10 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
       const ip = path.isAbsolute(imp) ? imp : path.join(root, imp);
       if (!fs.existsSync(ip)) die(`✗ --impact points at nothing: ${imp}`);
       fm.impact = path.relative(root, ip);
+      delete fm.impact_waived;
     } else if (noimp && noimp.trim()) {
       fm.impact_waived = noimp.trim();
+      delete fm.impact;
     } else {
       console.log("✗ this artifact was AMENDED after approval. Re-approving without mapping the radius");
       console.log("  is the ad-hoc sweep that misses stale downstream (it did, on record). Either:");
@@ -1100,7 +1163,7 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
   // Re-approval visibility: approving content that CHANGED since the last
   // approval deserves eyes on the diff, not a rubber stamp. No forced reading
   // (a checkbox is theater); just make the unread visible and cheap to read.
-  if (fm.approval?.content_hash && fm.approval.content_hash !== sha256Body(caminho)) {
+  if (changed) {
     console.log(`ℹ content changed since the approval by ${fm.approval.by ?? "?"} on ${fm.approval.at ?? "?"}.`);
     console.log(`  See what changed before approving, e.g.: git log -p --since="${fm.approval.at ?? ""}" -- ${path.relative(root, caminho)}`);
   }
@@ -1133,9 +1196,8 @@ function cmdApprove(root, arquivo, by, opt, correction = false) {
   const h = sha256Body(caminho);
   if (notExpected(h)) return 1;
   fm.status = "approved";
-  fm.approval = { by, at: new Date().toISOString().slice(0, 10), content_hash: h,
-    ...(selfArt ? { envelope: computeEnvelope(caminho, selfArt) } : {}),
-    ...previousOf(fm.approval) };
+  delete fm.draft_reason;
+  fm.approval = buildApprovalRecord(caminho, selfArt, { by, prevApproval: fm.approval, hash: h });
   writeFrontmatter(caminho, fm);
   console.log(`✓ approved by ${by} · ${h}`);
   console.log("  Validity is mechanical: edit the content and the approval invalidates itself.");
@@ -1173,7 +1235,7 @@ function cmdWs(root, sub, key = null, reason = null, name = null) {
       registered_by: "ws add", registered_reason: reason.trim(),
     };
     fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, ydump(wss, { sortKeys: false }));
+    atomicWriteFileSync(f, ydump(wss, { sortKeys: false }));
     console.log(`✓ ${key} → active (light registration, reason recorded)`);
     console.log("  The prd remains the default door — a front with a what-and-why still deserves one.");
     return 0;
@@ -1185,7 +1247,7 @@ function cmdWs(root, sub, key = null, reason = null, name = null) {
     wss[key].state = "abandoned";
     wss[key].abandoned_reason = reason;
   }
-  fs.writeFileSync(f, ydump(wss, { sortKeys: false }));
+  atomicWriteFileSync(f, ydump(wss, { sortKeys: false }));
   console.log(`✓ ${key} → ${wss[key].state}`);
   return 0;
 }
@@ -1477,7 +1539,7 @@ function cmdConfirm(root, arquivo, opt) {
     try { parsed = yload(candidate); } catch (e) { die(`✗ INTERNAL: candidate does not parse — nothing was written.\n  ${String(e.message).split("\n")[0]}`); }
     if (!Array.isArray(parsed) || parsed.length !== items.length + 1 || parsed.filter(it => it?.key === key).length !== 1)
       die("✗ INTERNAL: candidate does not hold exactly one new entry — nothing was written");
-    fs.writeFileSync(f, candidate);
+    atomicWriteFileSync(f, candidate);
     console.log(`✓ ${take.length} reading(s) confirmed by ${by} · ${key} → ${path.relative(root, f)}`);
     if (same.length) console.log(`  ${same.length} already confirmed and unchanged — left as they were`);
     if (held.length) console.log(`  HELD, not confirmed — a reading that creates a rule, restricts someone outside or interprets a decision is never confirmed by a range. Name each: ${held.map(st.tag).join(", ")}`);
@@ -1518,10 +1580,19 @@ function withQueueLock(file, fn) {
     // finally blocks — a refusal must not leave a stale lock behind (the
     // planted corrupted-queue test caught exactly that). The 'exit' event
     // still fires on process.exit, so the release rides there too.
-    const release = () => { try { fs.closeSync(fd); } catch { } try { fs.unlinkSync(lock); } catch { } };
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try { fs.closeSync(fd); } catch { }
+      try { fs.unlinkSync(lock); } catch { }
+    };
     process.once("exit", release);
     try { return fn(); }
-    finally { release(); process.removeListener("exit", release); }
+    finally {
+      release();
+      process.removeListener("exit", release);
+    }
   }
 }
 
@@ -1580,7 +1651,7 @@ function cmdQuestion(root, sub, pos, opt) {
       if (hits.length !== 1) die(`✗ INTERNAL: candidate holds ${hits.length} '${id}' entries, expected exactly 1 — nothing was written`);
       if ((Array.isArray(parsed) ? parsed.length : 0) !== items.length + 1)
         die(`✗ INTERNAL: candidate holds ${parsed.length} entries, expected ${items.length + 1} — nothing was written`);
-      fs.writeFileSync(f, candidate);
+      atomicWriteFileSync(f, candidate);
       const back = yload(fs.readFileSync(f, "utf-8"));
       if (!(Array.isArray(back) && back.some((it) => String(it?.id ?? "") === id && (it.state ?? "open") === "open")))
         die(`✗ post-write assert FAILED for ${id} — inspect ${f} now`);
@@ -1631,7 +1702,7 @@ function cmdQuestion(root, sub, pos, opt) {
       const after = parsed.filter((x) => String(x?.id ?? "") === id);
       if (after.length !== 1 || after[0].state !== "answered" || after[0].answer?.by !== by)
         die(`✗ INTERNAL: candidate does not carry the answered ${id} — nothing was written`);
-      fs.writeFileSync(f, candidate);
+      atomicWriteFileSync(f, candidate);
       const back = yload(fs.readFileSync(f, "utf-8"));
       if (!(Array.isArray(back) && back.some((x) => String(x?.id ?? "") === id && x.state === "answered")))
         die(`✗ post-write assert FAILED for ${id} — inspect ${f} now`);
@@ -1665,15 +1736,23 @@ function loadSnapshots(root, inst) {
   const dir = path.join(root, docsRoot(inst), "ops", "metrics");
   const files = [...globq(path.join(dir, "*.yaml")), ...globq(path.join(dir, "*.yml"))];
   const snaps = [], broken = [];
+  const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
   for (const f of files) {
+    if (!isFileSafe(f)) continue;
     try {
       const d = yload(fs.readFileSync(f, "utf-8"));
-      if (d && typeof d === "object" && d.collected_at && d.metrics && typeof d.metrics === "object")
-        snaps.push({ f, at: String(d.collected_at).slice(0, 10), metrics: d.metrics });
+      if (d && typeof d === "object" && d.collected_at && d.metrics && typeof d.metrics === "object") {
+        const atRaw = String(d.collected_at).trim();
+        const atMs = Date.parse(atRaw);
+        if (!ISO_DATE.test(atRaw) || !Number.isFinite(atMs))
+          broken.push({ f, why: `invalid collected_at '${atRaw}' — expected ISO date (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ)` });
+        else
+          snaps.push({ f, atRaw, at: atRaw.slice(0, 10), atMs, metrics: d.metrics });
+      }
       else broken.push({ f, why: "missing collected_at or metrics — see spec/artifacts.yaml § bands for the snapshot shape" });
     } catch (e) { broken.push({ f, why: String(e.message).split("\n")[0] }); }
   }
-  snaps.sort((a, b) => (a.at < b.at ? -1 : 1));
+  snaps.sort((a, b) => (a.atMs !== b.atMs ? a.atMs - b.atMs : a.f < b.f ? -1 : a.f > b.f ? 1 : 0));
   return { snaps, broken, dir };
 }
 
@@ -1717,8 +1796,16 @@ function cmdObserve(root, record) {
       continue;
     }
     const latest = snaps[snaps.length - 1];
-    const latestAge = Math.floor((today - new Date(latest.at)) / dayMs);
-    console.log(`  ${rel} · latest snapshot ${path.basename(latest.f)} (collected ${latest.at}, ${latestAge}d ago) · history ${snaps.length} snapshot(s)`);
+    const deltaMs = today - latest.atMs;
+    const futureDays = deltaMs < -dayMs ? Math.ceil(-deltaMs / dayMs) : 0;
+    const latestAge = deltaMs < 0 ? 0 : Math.floor(deltaMs / dayMs);
+    const ageLabel = futureDays ? `${futureDays}d IN THE FUTURE` : `${latestAge}d ago`;
+    console.log(`  ${rel} · latest snapshot ${path.basename(latest.f)} (collected ${latest.at}, ${ageLabel}) · history ${snaps.length} snapshot(s)`);
+    if (futureDays) {
+      console.log(`    ✗ latest snapshot is ${futureDays}d in the future (${latest.at}) — date error; freshness (max_age_days) cannot be trusted`);
+      errors.push(`${rel}: latest snapshot ${path.basename(latest.f)} is ${futureDays}d in the future (${latest.at})`);
+      continue;
+    }
     for (const m of metrics) {
       const key = String(m?.key ?? "");
       if (!key) { errors.push(`${rel}: a metric with no 'key'`); continue; }
@@ -1728,9 +1815,12 @@ function cmdObserve(root, record) {
         continue;
       }
       const value = latest.metrics[key];
-      if (typeof value !== "number") {
-        console.log(`    ✗ ${key}: not in the latest snapshot — declared but not measured`);
-        violations.push({ key, severity: "high", line: `${key}: absent from the latest snapshot ${path.basename(latest.f)} — declared in bands, not measured` });
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        const why = value === undefined
+          ? "not in the latest snapshot — declared but not measured"
+          : `invalid value (${value}) in the latest snapshot — expected a finite number`;
+        console.log(`    ✗ ${key}: ${why}`);
+        violations.push({ key, severity: "high", line: `${key}: ${why} (${path.basename(latest.f)})` });
         continue;
       }
       // Rolling baseline: window snapshots EXCLUDING the latest (the point
@@ -1740,7 +1830,7 @@ function cmdObserve(root, record) {
       const windowDays = m.baseline?.window_days;
       if (windowDays) {
         const cut = new Date(today - windowDays * dayMs).toISOString().slice(0, 10);
-        const hist = snaps.slice(0, -1).filter((s) => s.at >= cut && typeof s.metrics[key] === "number").map((s) => s.metrics[key]);
+        const hist = snaps.slice(0, -1).filter((s) => s.at >= cut && typeof s.metrics[key] === "number" && Number.isFinite(s.metrics[key])).map((s) => s.metrics[key]);
         n = hist.length;
         if (n >= 5) {
           mean = hist.reduce((a, v) => a + v, 0) / n;
@@ -1814,7 +1904,7 @@ function cmdObserve(root, record) {
     if (fmBack?.status !== "draft" || (candidate.match(/^## /gm) || []).length !== 5)
       die("✗ INTERNAL: observation candidate malformed (status or section count) — nothing written");
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, candidate);
+    atomicWriteFileSync(p, candidate);
     const [chk] = readFrontmatter(p);
     if (chk.status !== "draft") die(`✗ post-write assert FAILED — inspect ${p}`);
     console.log(`\n✓ observation recorded (draft): ${path.relative(root, p)}`);
@@ -1851,13 +1941,16 @@ function cmdVerify(root, file) {
   const raw = fs.readFileSync(p, "utf-8");
   let fm = {};
   let body0 = "";
-  if (raw.startsWith("---")) { const j = fmClose(raw); if (j >= 0) body0 = raw.slice(j + 3); }
+  const fmEnd = raw.startsWith("---") ? fmClose(raw) : -1;
+  if (fmEnd >= 0) body0 = raw.slice(fmEnd + 3);
   if (p.endsWith(".yaml") || p.endsWith(".yml")) {
     try { yload(raw); oks.push("YAML parses"); } catch (e) { fails.push("YAML does not parse: " + String(e.message).split("\n")[0]); }
   } else if (raw.startsWith("---")) {
-    const i2 = fmClose(raw);
-    try { fm = yload(i2 >= 0 ? raw.slice(3, i2) : raw.slice(3)) || {}; oks.push("frontmatter parses"); }
-    catch (e) { fails.push("frontmatter does not parse: " + String(e.message).split("\n")[0]); }
+    if (fmEnd < 0) fails.push("frontmatter opened with '---' but never closed (missing closing '---' line)");
+    else {
+      try { fm = yload(raw.slice(3, fmEnd)) || {}; oks.push("frontmatter parses"); }
+      catch (e) { fails.push("frontmatter does not parse: " + String(e.message).split("\n")[0]); }
+    }
   } else fails.push("no frontmatter (--- block) at the top");
   // The valid set is READ from method.yaml's status machine, never retyped:
   // the retyped trio failed every `superseded` document (legal, terminal,
@@ -1872,8 +1965,8 @@ function cmdVerify(root, file) {
   // one the first draft of this line forgot: the conductor is told to pass
   // --expect and had nowhere to read the hash from, except the stale one in
   // the approval record, which the door then rightly refused).
-  if (raw.startsWith("---")) {
-    const hNow = sha256Body(p);
+  if (fmEnd >= 0) {
+    const hNow = sha256Text(raw);
     if (fm.status === "review")
       oks.push(`content hash ${hNow} — this is the version being read; \`approve --expect ${hNow}\` stamps exactly it and refuses anything written after`);
     else if (fm.status === "approved" && fm.approval?.content_hash && fm.approval.content_hash !== hNow)
@@ -1881,7 +1974,7 @@ function cmdVerify(root, file) {
   }
   if (fm.status === "approved") {
     if (!fm.approval?.content_hash) fails.push("approved without approval.content_hash");
-    else if (fm.approval.content_hash !== sha256Body(p)) fails.push("approval hash MISMATCH — content changed after the approve");
+    else if (fm.approval.content_hash !== sha256Text(raw)) fails.push("approval hash MISMATCH — content changed after the approve");
     else oks.push("approval hash matches the current content" +
       (fm.approval.correction ? ` — recorded as CORRECTION by ${fm.approval.by ?? "?"} on ${fm.approval.at ?? "?"} (confirmed inside the envelope, not re-reviewed; reason on record)` : ""));
   }
@@ -2243,7 +2336,7 @@ function cmdVerify(root, file) {
         const homes = new Map(); // DIV-id → [file, ratified, artifact, status, standing]
         for (const [k2, a2] of Object.entries(arts))
           for (const f2 of findInstances(a2, root, inst, "*")) {
-            if (!f2.endsWith(".md") || f2 === p || !fs.existsSync(f2) || !fs.statSync(f2).isFile()) continue;
+            if (!f2.endsWith(".md") || f2 === p || !isFileSafe(f2)) continue;
             const [fm2, b2] = readFrontmatter(f2);
             const ratified = fm2.status === "approved" && fm2.approval?.content_hash === sha256Body(f2);
             // DIVs live in tables: the row defines here, and only here. By
@@ -2287,7 +2380,7 @@ function cmdVerify(root, file) {
     const live = new Set(), retiredSet = new Set();
     const evArt = arts["evals"];
     for (const f of evArt ? findInstances(evArt, root, inst, "*") : []) {
-      if (!f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      if (!f.endsWith(".md") || !isFileSafe(f)) continue;
       for (const b of readFrontmatter(f)[1].split(/^### /m).slice(1)) {
         const m = /^EV-(\d+)\b/.exec(b);
         if (m) (/^retired:/m.test(b) ? retiredSet : live).add(parseInt(m[1], 10));
@@ -2340,7 +2433,7 @@ function cmdVerify(root, file) {
     const restricting = new Map(); // RF -> frd file
     const frdArt = arts["frd"];
     for (const f of frdArt ? findInstances(frdArt, root, inst, "*") : []) {
-      if (!f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      if (!f.endsWith(".md") || !isFileSafe(f)) continue;
       const fl = readFrontmatter(f)[1].split("\n");
       idBlocks(fl, RF_PAT).forEach(({ id, start, end }) => {
         if (fl.slice(start, end).some(l => /\*\*Restricts:\*\*\s*\S/.test(l)) && !restricting.has(id)) restricting.set(id, path.relative(root, f));
@@ -2435,7 +2528,7 @@ function cmdVerify(root, file) {
     // record of a moment (a review, an evidence file, another ADR) observed
     // the decision that stood then, and does not rot.
     if (selfArt?.lineage !== "snapshot" && arts["adr"]) {
-      const adrFiles = findInstances(arts["adr"], root, inst, "*").filter(f => f.endsWith(".md") && fs.existsSync(f) && fs.statSync(f).isFile());
+      const adrFiles = findInstances(arts["adr"], root, inst, "*").filter(f => f.endsWith(".md") && isFileSafe(f));
       for (const n of new Set([...declared, ...cited])) {
         if (n === own) continue;
         const f = adrFiles.find(x => path.basename(x).startsWith(n + "-"));
@@ -2491,7 +2584,7 @@ function cmdVerify(root, file) {
       const superseded = new Map();
       for (const [k, a] of Object.entries(arts))
         for (const f of findInstances(a, root, inst, "*"))
-          if ((f.endsWith(".md") || f.endsWith(".yaml")) && fs.existsSync(f) && fs.statSync(f).isFile()) {
+          if ((f.endsWith(".md") || f.endsWith(".yaml")) && isFileSafe(f)) {
             current.add(sha256Body(f).slice("sha256:".length));
             if (!f.endsWith(".md")) continue;
             const [ofm] = readFrontmatter(f);
@@ -2525,7 +2618,7 @@ function cmdVerify(root, file) {
       const readLines = (fp) => { if (!fileCache.has(fp)) fileCache.set(fp, fs.readFileSync(fp, "utf-8").split("\n")); return fileCache.get(fp); };
       const resolveFile = (rel) => {
         for (const c of [path.join(path.dirname(p), rel), path.join(root, rel)])
-          if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+          if (isFileSafe(c)) return c;
         return null;
       };
       const W = 2; // window around the cited line: tolerate small edits, catch real drift
@@ -2638,11 +2731,8 @@ function cmdVerify(root, file) {
           (rs.confirmed.length + rs.rewritten.length === 0 ? " — and if these were confirmed before 1.29.0 and recorded in prose, one command with the range records them" : ""));
       }
     }
-  }
-  if (selfKey && p.endsWith(".md")) {
-    const un = readingMarks(body0, selfKey, arts).unknown;
-    if (un.length)
-      warns.push(`readings: ${un.reduce((n, [, c]) => n + c, 0)} mark(s) carry a prefix NO artifact declares (${un.map(([x, n]) => `${x}: ${n}`).join(", ")}) — counted for no one and confirmable by no one. If they are this document's own readings, declare the prefix in THIS project's docod.yaml — \`reading_marks: { ${selfKey}: [${un[0][0]}] }\`; if they cite another document's, declare it there for that artifact. Never in .docod/spec: that registry is the method's, the same for every project, and the next install overwrites it. The machine does not guess whose a mark is`);
+    if (rs.unknown.length)
+      warns.push(`readings: ${rs.unknown.reduce((n, [, c]) => n + c, 0)} mark(s) carry a prefix NO artifact declares (${rs.unknown.map(([x, n]) => `${x}: ${n}`).join(", ")}) — counted for no one and confirmable by no one. If they are this document's own readings, declare the prefix in THIS project's docod.yaml — \`reading_marks: { ${selfKey}: [${rs.unknown[0][0]}] }\`; if they cite another document's, declare it there for that artifact. Never in .docod/spec: that registry is the method's, the same for every project, and the next install overwrites it. The machine does not guess whose a mark is`);
   }
   // THE SOURCE A SENTENCE CITES EXISTS (1.29.0). The field closes a sentence
   // with the decisions-log key of the answer it rests on — (`frd-q04-persona`).
@@ -2660,7 +2750,7 @@ function cmdVerify(root, file) {
     for (const tpl of Object.values(arts["decisions"].path || {}))
       for (const pat of resolvePaths(tpl.replaceAll("{agent}", "*"), root, inst, "*")) for (const lf of globq(pat)) logs.add(lf);
     for (const lf of logs) {
-      if (!/\.ya?ml$/.test(lf) || !fs.existsSync(lf) || !fs.statSync(lf).isFile()) continue;
+      if (!/\.ya?ml$/.test(lf) || !isFileSafe(lf)) continue;
       let d; try { d = yload(fs.readFileSync(lf, "utf-8")); } catch { unreadable++; continue; }
       for (const it of Array.isArray(d) ? d : Object.values(d ?? {}).flat())
         for (const k of [it?.key, it?.id]) if (typeof k === "string") keys.add(k);
@@ -2724,7 +2814,7 @@ function cmdVerify(root, file) {
     for (const srcKey of ["system-design", "frd"]) {
       const art = arts[srcKey]; if (!art) continue;
       for (const f of findInstances(art, root, inst, "*")) {
-        if (!f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+        if (!f.endsWith(".md") || !isFileSafe(f)) continue;
         const [, sbody] = readFrontmatter(f);
         for (const line of sbody.split("\n")) {
           const id = defAt(line, ID_GRAMMAR)?.id; // the COVERAGE grammar, positional: `> **Traces:** OBJ-1` defines nothing, and neither does a plain table cell (`| SHA-256 | … |`)
@@ -2738,7 +2828,7 @@ function cmdVerify(root, file) {
       for (const k of ["tasks", "task"]) {
         const art = arts[k]; if (!art) continue;
         for (const f of findInstances(art, root, inst, "*"))
-          if (f.endsWith(".md") && fs.existsSync(f) && fs.statSync(f).isFile())
+          if (f.endsWith(".md") && isFileSafe(f))
             corpus += readFrontmatter(f)[1] + "\n";
       }
       const missing = [...defined].filter(([id]) => !corpus.includes(id));
@@ -2783,7 +2873,7 @@ function cmdVerify(root, file) {
       oks.push(`input ${inp.artifact}: observed-at ${inp.hash} (EDGE-level snapshot — the relation is recorded; when this input changes, impact-analysis revisits it, staleness stays quiet)`);
       continue;
     }
-    const cand = findInstances(art, root, inst, "*").filter(f => (f.endsWith(".md") || f.endsWith(".yaml")) && fs.statSync(f).isFile());
+    const cand = findInstances(art, root, inst, "*").filter(f => (f.endsWith(".md") || f.endsWith(".yaml")) && isFileSafe(f));
     const hit = cand.find(f => sha256Body(f) === inp.hash);
     if (hit) {
       oks.push(`input ${inp.artifact}: hash matches ${path.relative(root, hit)}`);
@@ -2803,7 +2893,7 @@ function cmdVerify(root, file) {
     const myN = recordSeq("codereview", p);
     const qaArt = arts["qa"];
     const qas = (qaArt ? findInstances(qaArt, root, inst, "*") : []).filter(f =>
-      path.dirname(f) === path.dirname(p) && fs.existsSync(f) && fs.statSync(f).isFile());
+      path.dirname(f) === path.dirname(p) && isFileSafe(f));
     const qaMate = myN != null ? qas.find(f => recordSeq("qa", f) === myN) : null;
     const qaFolder = qas.find(f => recordSeq("qa", f) == null);
     const qaP = qaMate || qaFolder || path.join(path.dirname(p), "qa.md");
@@ -2851,11 +2941,13 @@ function cmdRebless(root, by, reason, yes, repin, only = []) {
   const scope = only.map(o => path.normalize(String(o)).replace(/^\.\//, "").replace(/\/+$/, ""))
                     .filter(Boolean);
   const inScope = (rel) => !scope.length || scope.some(s => rel === s || rel.startsWith(s + path.sep));
-  const plan = [], unresolved = [];
+  const plan = [], unresolved = [], seen = new Set();
   for (const [key, art] of Object.entries(arts)) {
     if (String(art.owner ?? "").startsWith("{")) continue;
     for (const f of findInstances(art, root, inst, "*")) {
-      if (!f.endsWith(".md") || !fs.existsSync(f) || !fs.statSync(f).isFile()) continue;
+      if (!f.endsWith(".md") || !isFileSafe(f)) continue;
+      if (seen.has(f)) continue;
+      seen.add(f);
       if (!inScope(path.relative(root, f))) continue;
       const [fm] = readFrontmatter(f);
       const invalid = fm.status === "approved" && fm.approval?.content_hash && fm.approval.content_hash !== sha256Body(f);
@@ -2865,7 +2957,7 @@ function cmdRebless(root, by, reason, yes, repin, only = []) {
         if (inp.lineage === "snapshot") continue; // observed-at EDGE: re-pinning would lie about what was read
         const src = arts[inp.artifact];
         if (!src || src.append_only) continue;
-        const cand = findInstances(src, root, inst, "*").filter(x => (x.endsWith(".md") || x.endsWith(".yaml")) && fs.statSync(x).isFile());
+        const cand = findInstances(src, root, inst, "*").filter(x => (x.endsWith(".md") || x.endsWith(".yaml")) && isFileSafe(x));
         if (cand.some(x => sha256Body(x) === inp.hash)) continue;
         // Eligibility is cardinality of RESOLUTION, not of type (found on day
         // one: adr has 11 instances, but the input's key names exactly one —
@@ -2944,9 +3036,13 @@ function cmdRebless(root, by, reason, yes, repin, only = []) {
   }
   for (const p of plan) {
     for (const [inp, srcFile] of p.stale) inp.hash = sha256Body(srcFile);
-    if (p.invalid) p.fm.approval = { by, at: new Date().toISOString().slice(0, 10), content_hash: null, rebless_reason: reason, ...(scope.length ? { rebless_scope: scope } : {}), ...previousOf(p.fm.approval) };
+    if (p.invalid) {
+      p.fm.approval = buildApprovalRecord(p.f, arts[p.key], {
+        by, prevApproval: p.fm.approval,
+        extra: { rebless_reason: reason, ...(scope.length ? { rebless_scope: scope } : {}) },
+      });
+    }
     writeFrontmatter(p.f, p.fm);
-    if (p.invalid) { const [fm2] = readFrontmatter(p.f); fm2.approval.content_hash = sha256Body(p.f); writeFrontmatter(p.f, fm2); }
     console.log(`  ok ${path.relative(root, p.f)}`);
   }
   console.log(`rebless done by ${by} — the reason travels inside every approval it touched.` +
@@ -2965,25 +3061,35 @@ function cmdReport(root) {
   const estado = {};   // for possible/blocked — same as status
   const tasks = [];
   const taskDocs = []; // per-task records, attached to their task below
+  const seen = new Set();
   for (const [key, art] of Object.entries(arts)) {
     if (String(art.owner ?? "").startsWith("{")) continue;
     // ws: "*" — the report shows ALL fronts, orphan folders included
     for (const a of findInstances(art, root, inst, "*")) {
       if (!(a.endsWith(".md") || a.endsWith(".yaml"))) continue;
-      if (!fs.existsSync(a) || !fs.statSync(a).isFile()) continue;
+      if (!isFileSafe(a)) continue;
       if (a.endsWith("workstreams.yaml")) continue;
+      if (seen.has(a)) continue;
+      seen.add(a);
       const rel = path.relative(root, a);
-      const [fm, body] = readFrontmatter(a);
+      const raw = fs.readFileSync(a, "utf-8");
+      const [fm, body] = (() => {
+        if (!raw.startsWith("---")) return [{}, raw];
+        const i2 = fmClose(raw);
+        if (i2 < 0) return [{}, raw];
+        try { return [yload(raw.slice(3, i2)) || {}, raw.slice(i2 + 3)]; } catch { return [{}, raw]; }
+      })();
       const isMd = a.endsWith(".md");
-      const [st, warning] = isMd ? effectiveStatus(a) : ["—", null];
-      (estado[key] ??= []).push([rel, st, warning]);
+      const bodyHash = isMd ? sha256Text(raw) : null;
+      const [st, warning, verd] = isMd ? effectiveStatusFrom(fm, bodyHash) : ["—", null, null];
+      (estado[key] ??= []).push([rel, st, warning, verd]);
 
       const title = (body.match(/^#\s+(.+)$/m) || [])[1] || path.basename(a);
       const item = {
         artifact: key, kind: art.kind || null, path: rel, title,
-        status: st, warning, verdict: fm.verdict || null,
+        status: st, warning, verdict: verd,
         approval: fm.approval ? { by: fm.approval.by, at: String(fm.approval.at ?? "") } : null,
-        changed: Boolean(isMd && fm.approval?.content_hash && fm.approval.content_hash !== sha256Body(a)),
+        changed: Boolean(isMd && fm.approval?.content_hash && fm.approval.content_hash !== bodyHash),
         body: isMd ? body.trim() : "```yaml\n" + body.trim() + "\n```",
       };
       if (key === "task") {
@@ -3058,7 +3164,7 @@ function cmdReport(root) {
     docsRoot: dr, generatedAt: new Date().toISOString().replace("T", " ").slice(0, 16),
     node: process.version, workstreams: wss, docs, tasks, folderDocs,
     possible: possible.sort().map(p => ({ label: p, stage: stageOf(p) })),
-    blocked: blocked.sort((x, y) => x[0] < y[0] ? -1 : 1).map(([name, why]) => ({ name, why, stage: stageOf(name) })),
+    blocked: blocked.sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0).map(([name, why]) => ({ name, why, stage: stageOf(name) })),
   };
 
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -3068,7 +3174,7 @@ function cmdReport(root) {
   const out = path.join(here, "report.html");
   // function replacement: a plain string here would interpret $&, $`, $' as
   // patterns — one shell snippet in a document body corrupted the JSON once.
-  fs.writeFileSync(out, tpl.replace('"__DOCOD_DATA__"', () => payload));
+  atomicWriteFileSync(out, tpl.replace('"__DOCOD_DATA__"', () => payload));
   console.log(`✓ report → ${path.relative(root, out)}`);
   console.log(`  open it in the browser: open ${path.relative(root, out)}`);
   console.log("  (static: reflects the state of NOW — regenerate after changes)");
@@ -3087,7 +3193,7 @@ function cmdDiagnosticReport(root) {
     : [];
   if (!files.length)
     die(`✗ no diagnostic artifact in ${path.relative(root, dir)} — run /docod:diagnose first`);
-  files.sort((a, b) => (a < b ? 1 : -1)); // latest by dated {date}-{slug} name
+  files.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)); // latest by dated {date}-{slug} name
   const dxFile = files[0];
   const [fm] = readFrontmatter(dxFile);
   const report = fm.report;
@@ -3099,7 +3205,7 @@ function cmdDiagnosticReport(root) {
   // function replacement so $&, $`, $' in a fragment are not read as patterns.
   const payload = JSON.stringify(report).replace(/</g, "\\u003c");
   const out = dxFile.replace(/\.md$/, "-report.html");
-  fs.writeFileSync(out, tpl.replace("__DIAGNOSTIC_JSON__", () => payload));
+  atomicWriteFileSync(out, tpl.replace("__DIAGNOSTIC_JSON__", () => payload));
   console.log(`✓ diagnostic report → ${path.relative(root, out)}`);
   console.log(`  open it in the browser: open ${path.relative(root, out)}`);
   console.log("  (static, self-contained, dated snapshot — pre-read, not pre-approved)");
@@ -3108,16 +3214,62 @@ function cmdDiagnosticReport(root) {
 
 /* ─────────────────────────────────────────────────────────────────────── cli */
 
-function main() {
-  const argv = process.argv.slice(2);
-  const cmd = argv[0];
-  const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
-  const pos = [];
-  for (let i = 1; i < argv.length; i++) {
-    if (argv[i].startsWith("--")) { i++; continue; }  // skip the flag and its value
-    pos.push(argv[i]);
+const CLI_OPTS = Object.assign(Object.create(null), {
+  status:   { ws: { type: "string" } },
+  continue: {},
+  start:    {},
+  report:   { diagnostic: { type: "boolean" } },
+  rebless:  { by: { type: "string" }, reason: { type: "string" }, only: { type: "string", multiple: true }, "repin-inputs": { type: "boolean" }, yes: { type: "boolean" } },
+  verify:   {},
+  approve:  { by: { type: "string" }, expect: { type: "string" }, correction: { type: "boolean" }, reason: { type: "string" }, impact: { type: "string" }, "no-impact": { type: "string" } },
+  ws:       { reason: { type: "string" }, name: { type: "string" } },
+  observe:  { record: { type: "boolean" } },
+  confirm:  { marks: { type: "string" }, by: { type: "string" }, note: { type: "string" } },
+  where:    {},
+  question: { question: { type: "string" }, owner: { type: "string" }, "asked-by": { type: "string" }, blocking: { type: "string" }, by: { type: "string" }, answer: { type: "string" } },
+});
+
+// Free-text flags that legitimately accept dash-prefixed prose (e.g.
+// `--reason "- fix typo"`). Identifier/path/hash flags (`--by`, `--expect`,
+// `--impact`, `--only`, etc.) stay strict so a typo like `--by --corection`
+// is refused instead of stamped as an approver name.
+const FREE_TEXT_OPTS = new Set(["reason", "no-impact", "answer", "question", "note", "name"]);
+
+function parseCli(cmd, rest) {
+  const options = Object.hasOwn(CLI_OPTS, cmd) ? CLI_OPTS[cmd] : null;
+  if (!options) return { values: {}, positionals: rest };
+  const norm = [];
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === "--") { norm.push(...rest.slice(i)); break; }
+    if (a.startsWith("--") && !a.includes("=")) {
+      const name = a.slice(2);
+      if (FREE_TEXT_OPTS.has(name) && Object.hasOwn(options, name) && options[name].type === "string" && i + 1 < rest.length) {
+        const next = rest[i + 1];
+        const nextIsKnownFlag = next === "--" || (next.startsWith("--") && Object.hasOwn(options, next.slice(2).split("=")[0]));
+        if (next.startsWith("-") && !nextIsKnownFlag) {
+          norm.push(`${a}=${next}`);
+          i++;
+          continue;
+        }
+      }
+    }
+    norm.push(a);
   }
-  const root = process.cwd();
+  try {
+    return parseArgs({ args: norm, options, strict: true, allowPositionals: true });
+  } catch (e) {
+    die(`✗ ${e.message}`);
+  }
+}
+
+function main(argv = process.argv.slice(2), root = process.cwd()) {
+  const cmd = argv[0];
+  const { values, positionals: pos } = parseCli(cmd, argv.slice(1));
+  const opt = (name) => {
+    const v = values[name.replace(/^--/, "")];
+    return v === undefined ? null : v;
+  };
   switch (cmd) {
     case "status":   return cmdStatus(root, opt("--ws"));
     case "continue": {
@@ -3125,13 +3277,12 @@ function main() {
       return cmdStatus(root, pos[0]);
     }
     case "start":    return cmdStart(root);
-    case "report":   return argv.includes("--diagnostic") ? cmdDiagnosticReport(root) : cmdReport(root);
+    case "report":   return values.diagnostic ? cmdDiagnosticReport(root) : cmdReport(root);
     case "rebless": {
       const by = opt("--by"), reason = opt("--reason");
-      const only = [];
-      for (let i = 1; i < argv.length; i++) if (argv[i] === "--only" && argv[i + 1]) only.push(argv[i + 1]);
+      const only = Array.isArray(values.only) ? values.only : [];
       if (!by) die('usage: docod.mjs rebless --by <who> --reason "..." [--only <path>]... [--repin-inputs] [--yes]');
-      return cmdRebless(root, by, reason, argv.includes("--yes"), argv.includes("--repin-inputs"), only);
+      return cmdRebless(root, by, reason, Boolean(values.yes), Boolean(values["repin-inputs"]), only);
     }
     case "verify": {
       if (!pos[0]) die("usage: docod.mjs verify <file>");
@@ -3140,14 +3291,14 @@ function main() {
     case "approve": {
       const by = opt("--by");
       if (!pos[0] || !by) die('usage: docod.mjs approve <file> --by <who> [--expect <content-hash>] [--correction --reason "..."]');
-      return cmdApprove(root, pos[0], by, opt, argv.includes("--correction"));
+      return cmdApprove(root, pos[0], by, opt, Boolean(values.correction));
     }
     case "ws": {
       const sub = pos[0];
       if (!["list", "add", "done", "abandon"].includes(sub)) die("usage: docod.mjs ws list|add|done|abandon <key> [--reason ...] [--name ...]");
       return cmdWs(root, sub, pos[1] ?? null, opt("--reason"), opt("--name"));
     }
-    case "observe":  return cmdObserve(root, argv.includes("--record"));
+    case "observe":  return cmdObserve(root, Boolean(values.record));
     case "confirm": {
       if (!pos[0]) die('usage: docod.mjs confirm <file> --marks <ID>[,<ID>|<ID>..<ID>]... --by <who> [--note "..."]');
       return cmdConfirm(root, pos[0], opt);
@@ -3163,8 +3314,27 @@ function main() {
       return cmdQuestion(root, sub, pos, opt);
     }
     default:
-      die("commands: status [--ws X] · continue <ws> · start · report · verify <file> · rebless · approve <file> --by <who> · ws list|done|abandon · question add|answer · observe [--record] · where <ID> · confirm <file> --marks … --by <who>");
+      die("commands: status [--ws X] · continue <ws> · start · report [--diagnostic] · verify <file> · rebless · approve <file> --by <who> · ws list|add|done|abandon · question add|answer · observe [--record] · where <ID> · confirm <file> --marks … --by <who>");
   }
 }
 
-process.exit(main());
+export {
+  yload, ydump, fmClose, isFileSafe, isDirSafe, atomicWriteFileSync,
+  sha16, sha256Text, sha256Body, readFrontmatter, writeFrontmatter,
+  globq, loadModel, docsRoot, resolvePaths, findInstances, recordSeq, taskSeq,
+  effectiveStatusFrom, effectiveStatus, loadWorkstreams, projectState, possibleActions,
+  computeEnvelope, envelopeDiff, previousOf, buildApprovalRecord,
+  defAt, idBlocks, provenanceCensus, dimensionCensus,
+  markPrefixes, markRx, readingMarks, confirmationsFile, loadConfirmations, readingsState,
+  withQueueLock, parseQueueOrDie, parseBandWhen, loadSnapshots, parseCli,
+  cmdStatus, cmdStart, cmdApprove, cmdRebless, cmdObserve, cmdVerify,
+  cmdReport, cmdDiagnosticReport, cmdWs, cmdQuestion, cmdConfirm, cmdWhere, main,
+};
+
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(process.argv[1]); }
+  catch { return fileURLToPath(import.meta.url) === path.resolve(process.argv[1]); }
+}
+
+if (isMainModule()) process.exit(main());

@@ -115,6 +115,67 @@ assert_count "$(find "$NEUTRAL/.agents/skills" -mindepth 1 -maxdepth 1 -type l |
 assert_file "$NEUTRAL/.docod/spec/skills/architecture-boundaries/SKILL.md"
 assert_absent "$NEUTRAL/.docod/skills"
 
+# Hardening regressions (1.29.2):
+# (a) Self-install into the bundle directory itself must be refused.
+SELF_BUNDLE="$TMP/self-bundle"
+mkdir -p "$SELF_BUNDLE"
+(cd "$ROOT" && tar -cf - --exclude .git .) | (cd "$SELF_BUNDLE" && tar -xf -)
+if bash "$SELF_BUNDLE/install.sh" "$SELF_BUNDLE" >/dev/null 2>&1; then
+  fail "installer allowed installing into the bundle repo itself"
+fi
+
+# (b) Claude Code adapter under LC_ALL=C produces valid UTF-8 and valid YAML frontmatter.
+CLAUDE_C="$TMP/claude-c"
+mkdir -p "$CLAUDE_C"
+LC_ALL=C bash "$ROOT/install.sh" "$CLAUDE_C" --adapter claude-code >/dev/null
+python3 - "$CLAUDE_C" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for p in root.glob(".claude/agents/docod-*.md"):
+    text = p.read_bytes().decode("utf-8")
+    assert text.startswith("---\n"), f"missing frontmatter in {p}"
+PY
+
+# (c) docod.yaml with inline YAML comments and unslashed docsRoot parses cleanly.
+COMMENTED="$TMP/commented"
+mkdir -p "$COMMENTED"
+cat > "$COMMENTED/docod.yaml" <<'YAML'
+specVersion: "1.29.2"
+project:
+  name: commented
+  spec: ./.docod/spec/
+adapter: codex # inline comment
+language: en
+docsRoot: "docs" # no trailing slash
+topology: single
+targets:
+  app:
+    path: .
+    stack: []
+    tasksRoot: tasks/ # inline comment
+YAML
+bash "$ROOT/install.sh" "$COMMENTED" >/dev/null
+assert_count "$(find "$COMMENTED/.codex/agents" -maxdepth 1 -name 'docod-*.toml' | wc -l | tr -d ' ')" "28" "Codex agents with inline YAML comments"
+
+# (d) CLAUDE.md with an unclosed <!-- docod:begin --> marker must NOT lose user content.
+ORPHAN_MARK="$TMP/orphan-mark"
+mkdir -p "$ORPHAN_MARK"
+printf '# My Project\n<!-- docod:begin -->\nKeep this user note\n' > "$ORPHAN_MARK/CLAUDE.md"
+bash "$ROOT/install.sh" "$ORPHAN_MARK" --adapter agents-1 >/dev/null 2>&1
+grep -q 'Keep this user note' "$ORPHAN_MARK/CLAUDE.md" || fail "unclosed docod:begin truncated user CLAUDE.md"
+
+# (e) Node < 18.3 (e.g. 18.2.0) warns instead of printing "runtime ok".
+OLDNODE_BIN="$TMP/oldnode-bin"
+OLDNODE_PROJ="$TMP/oldnode-proj"
+mkdir -p "$OLDNODE_BIN" "$OLDNODE_PROJ"
+printf '#!/usr/bin/env bash\necho v18.2.0\n' > "$OLDNODE_BIN/node"
+chmod +x "$OLDNODE_BIN/node"
+OLDNODE_OUT="$(PATH="$OLDNODE_BIN:$PATH" bash "$ROOT/install.sh" "$OLDNODE_PROJ" --adapter agents-1 2>&1)"
+printf '%s' "$OLDNODE_OUT" | grep -q 'below the 18.3 floor' || fail "install.sh did not warn on Node 18.2.0"
+if printf '%s' "$OLDNODE_OUT" | grep -q 'runtime ok'; then
+  fail "install.sh printed runtime ok on Node 18.2.0"
+fi
+
 # The namespaced Codex plugin has one setup skill plus the ten public commands.
 python3 - "$ROOT" <<'PY'
 import json, pathlib, sys

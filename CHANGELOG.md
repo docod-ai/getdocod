@@ -5,6 +5,68 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.29.2] — 2026-12-04
+
+Wave 0 runtime hardening and permanent regression net — closing every silent
+false-green found by the full codebase audit before starting modularization,
+with zero new never-translate labels and zero changes to the FRD grammar:
+
+- **CLI parsing (`parseArgs`)**: replaced the manual `argv` loop with Node's
+  built-in `node:util` `parseArgs` (lifting the declared floor to Node ≥ 18.3).
+  Fixes two bugs at once: `approve --expect` with no value is now refused
+  instead of silently approving without compare-and-set, and boolean flags
+  (`--correction`, `--yes`, `--repin-inputs`, `--record`, `--diagnostic`) placed
+  before positional arguments no longer swallow them. `--only` remains
+  repeatable (`multiple: true`) and `--flag=value` works across commands.
+- **Single approval builder (`buildApprovalRecord`)**: shared by `approve`,
+  `approve --correction` and `rebless`. `rebless` now preserves
+  `approval.envelope` (so subsequent `approve --correction` calls work instead
+  of failing as pre-1.19.0) and writes once atomically instead of writing an
+  intermediate `content_hash: null`.
+- **Approval integrity**: `approve --correction` now refuses `status: draft`
+  even when an old approval block remains in frontmatter; `approve --impact`
+  clears stale `impact_waived` (and `--no-impact` clears stale `impact`) so
+  `EXCEPTION STREAM` never reports retired waivers; `draft_reason` is cleared
+  on approval.
+- **`report` × `status` parity**: `cmdReport` now preserves the 3-tuple
+  `[status, warning, verdict]` via shared `effectiveStatusFrom`, so
+  `approved_with_comments` verdicts resolve identically in `status` and the
+  HTML Flow tab. Added file deduplication (`seen` set) to `cmdReport` and
+  `cmdRebless`.
+- **`observe` honesty**: `loadSnapshots` validates `collected_at` as a real ISO
+  date (rejecting invalid dates instead of printing `NaNd ago` and bypassing
+  `max_age_days`) and sorts chronologically by parsed epoch instant (`atMs`) so
+  same-day and mixed-timezone snapshots pick the true latest; timestamps within
+  1 day ahead clamp to `0d ago`, while snapshots more than 1 day in the future
+  are reported as `IN THE FUTURE` and fail `observe`; metric values must be
+  finite numbers (YAML `.nan`/`.inf` now fail as violations instead of printing
+  `✓ within`).
+- **Filesystem & verify hardening**: `isFileSafe`/`isDirSafe` prevent `ENOENT`
+  crashes on broken symlinks; atomic temp-file + rename writes in
+  `writeFrontmatter`, `ws`, `question`, `confirm`, `observe --record`, and
+  `report` follow symlinks to their real target and preserve file permission
+  modes; `verify` explicitly fails on unclosed frontmatter (`---` without
+  closing `---`) and drops the duplicate `readingMarks()` pass; non-transitive
+  `.sort()` comparators fixed.
+- **Report HTML XSS & Markdown hygiene**: `report-template.html` restricts
+  rendered link hrefs to `https?://`, `mailto:`, `#`, and colon-free relative
+  paths (blocking `javascript:` and `data:` links in diagnostic/third-party
+  repos) and protects inline `` `code` `` spans before bold/italic/link passes.
+- **Installer hardening (`install.sh`)**: fixed self-install guard (`$TARGET`
+  vs `$BUNDLE` instead of `dirname "$BUNDLE"`); verified Node ≥ 18.3 in the
+  runtime check instead of warning only on missing `node`; applied UTF-8-safe
+  `docod_shorten_description` + YAML escaping to the Claude Code agent loop;
+  stripped inline YAML comments/quotes when reading `adapter`, `docsRoot` and
+  all `tasksRoot` entries; guarded `write_block` against truncating `CLAUDE.md`
+  when `<!-- docod:begin -->` has no closing `<!-- docod:end -->`.
+- **Importable runtime & permanent test net**: `docod.mjs` exports its core
+  functions and guards `main()` behind an entrypoint check (`isMainModule`);
+  added `tests/runtime-hardening.test.mjs` (12 regression tests verified red on
+  1.29.1 + 10 unit/characterization tests), installer regression cases
+  in `tests/install-adapters.sh`, and unified runner `tests/run-all.sh`.
+
+specVersion → 1.29.2 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.29.1] — 2026-12-04
 
 Whose mark it is: declared for every artifact that writes readings, and

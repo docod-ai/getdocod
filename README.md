@@ -16,7 +16,7 @@ It combines a method, a small runtime, agent contracts and human gates to keep i
 **The human orchestrates and approves. Agents produce and verify. Nothing approves itself.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
-[![Runtime: Node ≥18](https://img.shields.io/badge/runtime-node%20%E2%89%A518-brightgreen.svg)](#requirements)
+[![Runtime: Node ≥18.3](https://img.shields.io/badge/runtime-node%20%E2%89%A518.3-brightgreen.svg)](#requirements)
 [![Install: Pure Bash](https://img.shields.io/badge/install-pure%20bash-lightgrey.svg)](#install)
 
 📖 [Read the book](https://docod.ai/book) ·  
@@ -1547,7 +1547,7 @@ No package installation is required.
 ### Runtime commands
 
 ```text
-Node.js ≥ 18
+Node.js ≥ 18.3
 ```
 
 YAML support is vendored.

@@ -211,11 +211,14 @@ themeBtn.onclick=()=>{const t=curTheme()==='dark'?'light':'dark';applyTheme(t);t
 /* ------------------------------------------------------------ mini markdown */
 function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function inline(s){
+  const codes=[];
+  const safeHref=(u)=>{const t=String(u||'').trim();if(/^(?:https?:\/\/|mailto:|#)/i.test(t))return t;if(/^[^:\s]+$/.test(t))return t;return null};
   return s
-    .replace(/`([^`]+)`/g,(m,c)=>'<code>'+c+'</code>')
+    .replace(/`([^`]+)`/g,(m,c)=>{codes.push('<code>'+c+'</code>');return '\x00C'+(codes.length-1)+'\x00'})
     .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
     .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g,'$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,(m,t,u)=>{const h=safeHref(u);return h?'<a href="'+h+'" target="_blank" rel="noopener">'+t+'</a>':t})
+    .replace(/\x00C(\d+)\x00/g,(m,i)=>codes[+i]);
 }
 function md(src){
   const out=[]; const L=src.split('\n'); let i=0, inCode=false, code=[], para=[];

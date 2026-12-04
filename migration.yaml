@@ -718,6 +718,51 @@ migration:
   # RESOLVED — they stay on record. A deleted blocker is a blocker that comes back.
   # ---------------------------------------------------------------------------
   resolved:
+    - id: runtime-hardening-w0
+      was: major
+      issue: |
+        Full codebase audit (2026-12-04) surfaced multiple silent false-greens
+        and drift bugs across docod.mjs, install.sh and report-template.html:
+        (1) `approve --expect` without a value silently approved without
+        compare-and-set; (2) `rebless` omitted `approval.envelope` and wrote an
+        intermediate `content_hash: null`; (3) `observe` accepted invalid
+        `collected_at` (`NaNd ago`, bypassing `max_age_days`) and YAML `.nan`/
+        `.inf` as within band; (4) `report` dropped `verdict` from `estado`,
+        diverging from `status` on `approved_with_comments`; (5) `--correction`
+        bypassed the draft ban and `--impact` left stale `impact_waived` in
+        `EXCEPTION STREAM`; (6) boolean flags before positionals swallowed the
+        positional arg; (7) `install.sh` compared `$TARGET` against
+        `dirname "$BUNDLE"` instead of `$BUNDLE`, kept unsafe `${desc:0:140}`
+        in the Claude Code loop, and choked on inline YAML comments or orphan
+        `docod:begin` markers; (8) `report-template.html` allowed `javascript:`
+        hrefs (high impact under diagnostic mode on third-party repos); (9)
+        broken symlinks crashed `statSync`, and unclosed frontmatter passed YAML
+        parsing in `verify`.
+      root_cause: |
+        Two compounding causes: (a) disposable test batteries run per release
+        and discarded afterward left only four shell tests in the repo, so
+        later edits silently broke earlier invariants (`rebless` vs `envelope`,
+        `report` vs `verdict`); (b) a 3,170-line monolithic entrypoint with
+        unexported functions duplicated approval-building and status-reading
+        logic across distant sections.
+      resolution: |
+        1.29.2 (Wave 0 of the four-wave runtime hardening & modularization
+        plan): switched CLI parsing
+        to built-in `node:util` `parseArgs` (Node >= 18.3 floor, preserving
+        dash-prefixed option values and guarding prototype keys like
+        `constructor`), unified approval creation in `buildApprovalRecord` and
+        status derivation in `effectiveStatusFrom`, fixed all integrity/XSS/
+        installer/symlink/unclosed-frontmatter bugs with symlink- and mode-
+        preserving atomic writes, made `docod.mjs` importable without
+        side-effect exit, added permanent regression + characterization suite
+        (`tests/runtime-hardening.test.mjs`, every regression verified failing
+        on 1.29.1 and every characterization test verified passing on 1.29.1)
+        plus installer regressions and a single runner
+        (`tests/run-all.sh`). Zero new never-translate labels; FRD grammar
+        untouched pending real-project FRD verification; agent-gate enforcement
+        in `approve` (item 8) held for explicit owner decision on `--waive-gate`
+        and real design-review hash audit.
+
     - id: readings-confirmed
       was: major
       issue: |
