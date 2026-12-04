@@ -5,6 +5,37 @@ All notable changes to the DOCOD bundle. Versions follow semver and match the
 migrations (backward-safe), major = contract changes that move user state —
 and those only ship together with their migration (install.sh step 2b).
 
+## [1.31.0] — 2026-12-04
+
+Wave 1 runtime modularization — extracting the six leaf layers out of the
+`docod.mjs` monolith into acyclic ESM modules under `runtime/`, with zero
+behavioral changes, zero external dependencies, and full re-export parity:
+
+- **`runtime/fs.mjs`**: `die`, `isFileSafe`, `isDirSafe`, `atomicWriteFileSync`,
+  `globq`, `withQueueLock`.
+- **`runtime/frontmatter.mjs`**: `yload`, `ydump`, `CORE_SCHEMA`, `fmClose`,
+  `sha16`, `sha256Text`, `sha256Body`, `readFrontmatter`, `writeFrontmatter`.
+- **`runtime/model.mjs`**: `loadModel`, `docsRoot`, `resolvePaths`,
+  `findInstances`, `recordSeq`, `taskSeq`, `effectiveStatusFrom`,
+  `effectiveStatus`, `wsRegistry`, `loadWorkstreams`, `projectState`,
+  `possibleActions`, `warnConfigGap`.
+- **`runtime/approval.mjs`**: `computeEnvelope`, `envelopeDiff`, `previousOf`,
+  `buildApprovalRecord`, `repinDownstream`.
+- **`runtime/grammar.mjs`**: `RF_PAT`, `DIV_PAT`, `NFR_PAT`, `CRIT_CANON`,
+  `CRIT_TRANSLATED`, `defAt`, `idBlocks`, `provenanceCensus`,
+  `dimensionCensus` (pure, zero internal imports).
+- **`runtime/readings.mjs`**: `MARK_KINDS`, `RISKY_KINDS`, `markPrefixes`,
+  `markRx`, `readingMarks`, `confirmationsFile`, `loadConfirmations`,
+  `readingsState`.
+- **`docod.mjs`**: trimmed from 3,341 to 2,402 lines; imports from
+  `./runtime/*.mjs` and re-exports every leaf symbol identically so existing
+  callers and `validate-readme.py` stay unchanged.
+- **Tests (`tests/runtime-modules.test.mjs`)**: direct unit tests for all six
+  modules, strict re-export identity parity against `docod.mjs`, and installer
+  delivery verification under both `rsync` and `DOCOD_INSTALL_FORCE_TAR=1`.
+
+specVersion → 1.31.0 in lockstep (5 spec files + install.sh + both plugin.json).
+
 ## [1.30.0] — 2026-12-04
 
 Native Gemini CLI adapter — the fourth harness profile, materialized like
